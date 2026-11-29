@@ -30,6 +30,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            // The resources nothing references go too: most of Material's and AppCompat's (about half the APK).
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
         }
     }
