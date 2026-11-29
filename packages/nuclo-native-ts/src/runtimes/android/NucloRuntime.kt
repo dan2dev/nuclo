@@ -1263,7 +1263,32 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
 
     internal fun listen(type: String, handler: (NativeEvent) -> Unit) {
         listeners[type] = handler
-        if (type == "click" && kind != Kind.Input && kind != Kind.Textarea && kind != Kind.Checkbox) view?.setOnClickListener { click() }
+        if (type == "click" && kind != Kind.Input && kind != Kind.Textarea && kind != Kind.Checkbox) {
+            val v = view ?: return
+            // A click without a touch (accessibility, a key) comes here; a touch's click ran at its lift.
+            v.setOnClickListener { if (clickedOnUp) clickedOnUp = false else click() }
+            if (touch == null) v.setOnTouchListener { tv, e -> clickOnUp(tv, e); false }
+        }
+    }
+
+    /** The click of a touch ran when the finger lifted: the click View posts after it is dropped. */
+    internal var clickedOnUp = false
+
+    /**
+     * Runs the click when the finger lifts, in the frame that delivers the touch, so its change is drawn in that
+     * frame. View posts its click instead, and a view whose press asks for a frame (a ripple) holds that post until
+     * the frame is drawn: up to a frame late. View still draws the press and the ripple.
+     */
+    internal fun clickOnUp(v: View, e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> clickedOnUp = false
+            MotionEvent.ACTION_UP -> {
+                if (!listeners.containsKey("click") || !v.isEnabled) return
+                if (e.x < 0 || e.y < 0 || e.x > v.width || e.y > v.height) return
+                clickedOnUp = true
+                click()
+            }
+        }
     }
 
     /** A click: the app's handler, then a link's URL. */
@@ -1462,6 +1487,7 @@ internal class Touch(private val node: Node, private val view: View) : View.OnTo
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 node.setPressed(true)
+                node.clickOnUp(v, e)
                 startX = e.rawX
                 startY = e.rawY
                 panning = false
@@ -1497,6 +1523,7 @@ internal class Touch(private val node: Node, private val view: View) : View.OnTo
                 tracker?.recycle()
                 tracker = null
                 if (wasPanning) return true
+                if (!cancelled) node.clickOnUp(v, e)
             }
         }
         // While it drags, the view's own touch handling (press, click) stays out.
@@ -2214,8 +2241,13 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
     val fragment = Node(Node.Kind.Fragment, "list")
     parent.append(fragment)
     var rows = listOf<Pair<T, Node?>>()
-    fragment.reconcile = {
+    fragment.reconcile = reconcile@{
         val next = items()
+        // The same items in the same order (an update that moved and added nothing): the rows stay as they are,
+        // with no map built.
+        var same = next.size == rows.size
+        if (same) for (i in next.indices) if (rows[i].first !== next[i] && rows[i].first != next[i]) { same = false; break }
+        if (same) return@reconcile
         // Old rows by item (identity for the generated classes, value for strings and numbers).
         val byItem = HashMap<Any?, ArrayDeque<Int>>(rows.size * 2)
         rows.forEachIndexed { i, row -> byItem.getOrPut(row.first) { ArrayDeque() }.addLast(i) }
