@@ -714,6 +714,8 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
     internal val bindings = mutableListOf<() -> Unit>()
     /** list/when/region: reconciles `children` before they refresh. */
     internal var reconcile: (() -> Unit)? = null
+    /** A row of a keyed list whose item is the same as at the last update: update() leaves it as it is (React's `memo`). */
+    internal var unchanged = false
     internal val teardown = mutableListOf<() -> Unit>()
 
     internal val mountCallbacks = mutableListOf<(View) -> Cleanup?>()
@@ -889,7 +891,7 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
     // Refresh ----------------------------------------------------------------
 
     internal fun refresh() {
-        if (destroyed || born == Runtime.generation) return
+        if (destroyed || unchanged || born == Runtime.generation) return
         reconcile?.invoke()
         if (bindings.size == 1) bindings[0]() else if (bindings.isNotEmpty()) for (binding in bindings.toList()) binding()
         applyStyle()

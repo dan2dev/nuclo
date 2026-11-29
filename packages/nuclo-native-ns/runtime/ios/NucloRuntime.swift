@@ -842,6 +842,8 @@ private func points(_ value: Double?) -> CGFloat? {
     var bindings: [@MainActor () -> Void] = []
     /// list/when/region: reconciles `children` before they refresh.
     var reconcile: (@MainActor () -> Void)?
+    /// A row of a keyed list whose item is the same as at the last update: update() leaves it as it is (React's `memo`).
+    var unchanged = false
     /// Fragment teardown (into() leaving its region, a region going away).
     var teardown: [@MainActor () -> Void] = []
 
@@ -1096,7 +1098,7 @@ private func points(_ value: Double?) -> CGFloat? {
     // MARK: Refresh
 
     func refresh() {
-        guard !destroyed, born != Runtime.shared.generation else { return }
+        guard !destroyed, !unchanged, born != Runtime.shared.generation else { return }
         reconcile?()
         for binding in bindings { binding() }
         if !(staticStyle && baseFrom == (parent?.computedStamp ?? -1, globalStylesStamp) && !Runtime.shared.forcing) { applyStyle() }
@@ -1350,7 +1352,8 @@ private func points(_ value: Double?) -> CGFloat? {
     /// Places the view at the frame its parent's layout computed.
     func place(_ next: CGRect) {
         guard let view, next != placed else { return }
-        let first = placed == nil
+        let before = placed
+        let first = before == nil
         placed = next
         // Bounds and centre, not `frame`: the view may be transformed.
         let move = {
@@ -1361,8 +1364,12 @@ private func points(_ value: Double?) -> CGFloat? {
         if first { UIView.performWithoutAnimation(move) } else { move() }
         if computed.hasShadow { shadowPath() }
         if sideBorders != nil { layoutSideBorders() }
-        // The pill radius depends on the size.
-        if let r = computed.borderRadius, CGFloat(r) * 2 > min(next.width, next.height) { view.cl.cornerRadius = min(CGFloat(r), min(next.width, next.height) / 2) }
+        // The pill radius depends on the size: capped at half the box while the box is smaller than twice the radius,
+        // and back to the full radius once it grows (a box laid out at zero first, as a recycled list cell is).
+        if let r = computed.borderRadius.map({ CGFloat($0) }) {
+            let wasCapped = before.map { r * 2 > min($0.width, $0.height) } ?? false
+            if wasCapped || r * 2 > min(next.width, next.height) { view.cl.cornerRadius = min(r, min(next.width, next.height) / 2) }
+        }
     }
 
     // MARK: Lifecycle
