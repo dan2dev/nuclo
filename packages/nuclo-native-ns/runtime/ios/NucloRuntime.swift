@@ -844,6 +844,22 @@ private func points(_ value: Double?) -> CGFloat? {
     var reconcile: (@MainActor () -> Void)?
     /// A row of a keyed list whose item is the same as at the last update: update() leaves it as it is (React's `memo`).
     var unchanged = false
+    /// Far from the screen (ScreenView.cull): out of its container's subviews, so Core Animation keeps nothing for its
+    /// layers (about 30 KB for each layer in the tree, hidden or not). Layout still places it, so the content keeps its
+    /// height, and it comes back as it comes near.
+    private(set) var culled = false
+    private weak var cullContainer: UIView?
+
+    func setCulled(_ far: Bool, in container: UIView) {
+        guard far != culled, let view else { return }
+        culled = far
+        cullContainer = container
+        if far {
+            view.removeFromSuperview()
+        } else if view.superview !== container {
+            container.addSubview(view)
+        }
+    }
     /// Fragment teardown (into() leaving its region, a region going away).
     var teardown: [@MainActor () -> Void] = []
 
@@ -1008,7 +1024,8 @@ private func points(_ value: Double?) -> CGFloat? {
     /// Returns the last view marked.
     @discardableResult func invalidateLayout() -> UIView? {
         var top: UIView?
-        var v = innermost
+        // A culled box is out of the view tree: its container lays it out.
+        var v = culled ? cullContainer : innermost
         while let current = v {
             current.setNeedsLayout()
             top = current
@@ -1817,7 +1834,9 @@ final class PointerRecognizer: UIGestureRecognizer {
 
     @objc private func longPressed(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began, let handler = pointers["longPress"] else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()  // AppKit has no haptics for this
+        #endif
         handler(pointer(g))
     }
 
@@ -1941,7 +1960,7 @@ final class FlexView: UIView {
         for old in items where !keep.contains(ObjectIdentifier(old)) {
             if let v = old.view, v.superview === self { v.removeFromSuperview() }
         }
-        for item in next {
+        for item in next where !item.culled {
             if let v = item.view, v.superview !== self { addSubview(v) }
         }
         let moved = items.map { ObjectIdentifier($0) } != next.map { ObjectIdentifier($0) }
@@ -2376,10 +2395,29 @@ final class ScreenView: UIScrollView, ScreenRoot, UIScrollViewDelegate {
         let size = CGSize(width: bounds.width, height: max(root.measure(maxWidth: bounds.width, exact: true).height, visible))
         root.place(CGRect(origin: .zero, size: size))
         if contentSize != size { contentSize = size }
+        cull()
         checkEnd()
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { checkEnd() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        cull()
+        checkEnd()
+    }
+
+    /// A long column (a list of rows): the boxes more than a screen away from what shows leave the view tree, since
+    /// Core Animation keeps memory for every layer in it (about 110 MB for 1,000 rows of seven views), and come back as
+    /// they come near. Layout still places them, so the content keeps its height.
+    private func cull() {
+        guard let content = root.flex, content.items.count > 50, bounds.height > 0 else { return }
+        content.layoutIfNeeded()
+        let top = contentOffset.y - bounds.height
+        let bottom = contentOffset.y + 2 * bounds.height
+        for item in content.items {
+            guard let v = item.view else { continue }
+            let f = v.frame
+            item.setCulled(f.maxY < top || f.minY > bottom, in: content)
+        }
+    }
 
     /// Once per content height: a page that arrives makes the content taller, and the next end counts again.
     private func checkEnd() {
@@ -3055,7 +3093,8 @@ public struct NativeAction {
     private final class Target: NSObject {
         let action: NativeAction
         init(_ action: NativeAction) { self.action = action }
-        @objc func fire() { NativeUi.later(action) }
+        // A menu item's action comes on the main thread.
+        @objc func fire() { MainActor.assumeIsolated { NativeUi.later(action) } }
     }
 
     private static func nsMenu(_ title: String, _ actions: [NativeAction], _ targets: inout [Target]) -> NSMenu {
@@ -3333,6 +3372,13 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
         var rows: [(item: T, node: Node?)] = []
         fragment.reconcile = { [unowned fragment] in
             let next = items()
+            // The same keys in the same order (an update that moved and added nothing): the rows stay as they are,
+            // with no map built.
+            if next.count == rows.count {
+                var same = true
+                for i in 0..<next.count where key(next[i]) != key(rows[i].item) { same = false; break }
+                if same { return }
+            }
             // Old rows by key, so matching is O(n): identity for classes, value otherwise.
             var byKey: [AnyHashable: [Int]] = [:]
             for (i, row) in rows.enumerated() { byKey[key(row.item), default: []].append(i) }
@@ -3394,10 +3440,26 @@ private final class Keyed<T> {
 /// left as it is (`unchanged`, React's `memo`). New keys get new rows, gone keys lose theirs.
 @MainActor public func keyedList<T: Equatable>(_ items: @escaping @MainActor () -> [T], _ key: @escaping @MainActor (T) -> AnyHashable, _ row: @escaping @MainActor (@escaping @MainActor () -> T) -> Node?) -> NodeMod {
     var last: [AnyHashable: Keyed<T>] = [:]
+    var order: [Keyed<T>] = []
+    var keys: [AnyHashable] = []
     return list({ () -> JsArray<Keyed<T>> in
+        let xs = items()
+        // The same keys in the same order: each box takes its new item in place, with no map built.
+        if xs.count == order.count {
+            let ks = xs.map(key)
+            if ks == keys {
+                for (i, x) in xs.enumerated() {
+                    let box = order[i]
+                    box.node?.unchanged = box.value == x
+                    box.value = x
+                }
+                return JsArray(order)
+            }
+        }
+        // Sized for the new items, not the last ones: after a clear, the map keeps no room for the rows that went.
         var next: [AnyHashable: Keyed<T>] = [:]
-        next.reserveCapacity(last.count)
-        let boxes: [Keyed<T>] = items().map { x in
+        next.reserveCapacity(xs.count)
+        let boxes: [Keyed<T>] = xs.map { x in
             let k = key(x)
             let box: Keyed<T>
             if let old = last[k] {
@@ -3411,6 +3473,8 @@ private final class Keyed<T> {
             return box
         }
         last = next
+        order = boxes
+        keys = xs.map(key)
         return JsArray(boxes)
     }, { box, _ in
         let node = row({ box.value })

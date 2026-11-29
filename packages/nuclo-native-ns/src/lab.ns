@@ -89,7 +89,7 @@ fn dragCard(): StyleResult {
     translateX: cornerX(corner) + cardX, translateY: cornerY(corner) + cardY,
     scale: cardDragging ? 1.06 : 1.0, rotate: cardDragging ? clamp(cardX / 24.0, -10.0, 10.0) : 0.0,
     shadowColor: "rgba(0,0,0,0.25)", shadowRadius: cardDragging ? 30 : 14, shadowOffsetY: cardDragging ? 16 : 6, zIndex: 5,
-    transition: cardDragging ? 0 : toFloat(flingMs), easing: flung ? "ease-out" : "spring",
+    transition: cardDragging ? 0.0 : toFloat(flingMs), easing: flung ? "ease-out" : "spring",
   })
 }
 const cardLabel = css({ color: "#ffffff", fontSize: 36 })

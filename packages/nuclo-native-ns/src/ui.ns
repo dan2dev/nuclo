@@ -26,7 +26,7 @@ export type Size = number
  * What a state (`pressed`, `hover`) or a breakpoint (`md`, `lg`) changes. A part of `Style`, since a
  * record type cannot hold itself.
  */
-export interface Look {
+export type Look {
   backgroundColor?: string;
   color?: string;
   borderColor?: string;
@@ -47,7 +47,7 @@ export interface Look {
 }
 
 /** nuclo-core's style object: the keys every renderer supports. Colors are "#rrggbb" or "rgba(r,g,b,a)". */
-export interface Style {
+export type Style {
   /** "row" or "column" (the default) */
   flexDirection?: string;
   /** "flex-start", "center", "flex-end", or "stretch" */

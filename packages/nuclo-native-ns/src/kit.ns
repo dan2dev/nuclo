@@ -531,7 +531,7 @@ fn menuBox(x: number, y: number, open: bool, h: number): StyleResult {
   return css({
     position: "absolute", left: left < 12.0 ? 12.0 : left, top: top < 12.0 ? 12.0 : top, width: menuWidth,
     backgroundColor: t().elevated, borderRadius: 14, overflow: "hidden", shadowColor: "rgba(0,0,0,0.28)", shadowRadius: 30, shadowOffsetY: 10,
-    opacity: open ? 1 : 0, scale: open ? 1 : 0.86, transition: open ? 260 : 160, easing: open ? "spring" : "ease-in",
+    opacity: open ? 1 : 0, scale: open ? 1.0 : 0.86, transition: open ? 260 : 160, easing: open ? "spring" : "ease-in",
   })
 }
 
@@ -617,7 +617,7 @@ fn sheetView(l: Layer): View {
 const alertCenter = css({ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center" })
 fn alertBox(open: bool) => css({
   width: 280, borderRadius: 16, backgroundColor: t().elevated, overflow: "hidden",
-  opacity: open ? 1 : 0, scale: open ? 1 : 1.12, transition: open ? 280 : 160, easing: open ? "spring" : "ease-out",
+  opacity: open ? 1 : 0, scale: open ? 1.0 : 1.12, transition: open ? 280 : 160, easing: open ? "spring" : "ease-out",
 })
 const alertText = css({ padding: space.lg, pt: space.xl, gap: space.xs, alignItems: "center" })
 const alertTitle = themed(() => css({ fontSize: font.headline, fontWeight: "semibold", color: t().text, textAlign: "center" }))

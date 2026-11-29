@@ -2320,8 +2320,13 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
     val fragment = Node(Node.Kind.Fragment, "list")
     parent.append(fragment)
     var rows = listOf<Pair<T, Node?>>()
-    fragment.reconcile = {
+    fragment.reconcile = reconcile@{
         val next = items()
+        // The same items in the same order (an update that moved and added nothing): the rows stay as they are,
+        // with no map built.
+        var same = next.size == rows.size
+        if (same) for (i in next.indices) if (rows[i].first !== next[i] && rows[i].first != next[i]) { same = false; break }
+        if (same) return@reconcile
         // Old rows by item (identity for the generated classes, value for strings and numbers).
         val byItem = HashMap<Any?, ArrayDeque<Int>>(rows.size * 2)
         rows.forEachIndexed { i, row -> byItem.getOrPut(row.first) { ArrayDeque() }.addLast(i) }
@@ -2454,9 +2459,26 @@ private class Keyed<T>(var value: T) {
  */
 fun <T> keyedList(items: () -> List<T>, key: (T) -> Any?, row: (() -> T) -> Node?): NodeMod {
     var last = HashMap<Any?, Keyed<T>>()
+    var order = listOf<Keyed<T>>()
+    var keys = listOf<Any?>()
     return list({
-        val next = HashMap<Any?, Keyed<T>>(last.size * 2)
-        val boxes = items().map { x ->
+        val xs = items()
+        // The same keys in the same order: each box takes its new item in place, with no map built.
+        if (xs.size == order.size) {
+            val ks = xs.map(key)
+            if (ks == keys) {
+                for (i in xs.indices) {
+                    val box = order[i]
+                    val x = xs[i]
+                    box.node?.unchanged = box.value == x
+                    box.value = x
+                }
+                return@list order
+            }
+        }
+        // Sized for the new items, not the last ones: after a clear, the map keeps no room for the rows that went.
+        val next = HashMap<Any?, Keyed<T>>(xs.size * 2)
+        val boxes = xs.map { x ->
             val k = key(x)
             val old = last[k]
             val box = if (old != null) {
@@ -2468,6 +2490,8 @@ fun <T> keyedList(items: () -> List<T>, key: (T) -> Any?, row: (() -> T) -> Node
             box
         }
         last = next
+        order = boxes
+        keys = xs.map(key)
         boxes
     }) { box, _ -> row { box.value }.also { box.node = it } }
 }
