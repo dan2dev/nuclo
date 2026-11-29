@@ -183,6 +183,14 @@ internal fun el(tag: String, mods: NList<Mod>): View {
 internal fun <T> list(items: () -> NList<T>, render: (T, Int) -> View): View =
   dev.nuclo.runtime.list(items) { item, i -> render(item, i) as? Node }
 
+/** Rows matched by key: a kept row reads its new item through the getter (the runtime's keyedList). */
+internal fun <T> keyed(items: () -> NList<T>, key: (T) -> Int, row: (() -> T) -> View): View =
+  dev.nuclo.runtime.keyedList(items, key) { item -> row(item) as? Node }
+
+/** The runtime's flatList: a RecyclerView. */
+internal fun <T> flatList(header: View, items: () -> NList<T>, row: (() -> T) -> View): View =
+  dev.nuclo.runtime.flatList(header as? Node, items) { item -> row(item) as? Node }
+
 /** A `when` branch is made each time it opens. */
 internal fun when_(cond: () -> Boolean, show: () -> View): View = dev.nuclo.runtime.`when`(cond) { listOf(show()) }
 

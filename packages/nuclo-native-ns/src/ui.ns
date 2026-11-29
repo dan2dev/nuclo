@@ -227,6 +227,18 @@ export fn group(mods: Mod[]) => el("div", mods)
 
 /** One row for each item, made by `render(item, index)`. A row is made again when its item changed. */
 export extern fn list<T extends Equatable>(items: () => T[], render: (T, int) => View): View
+/**
+ * One row for each item, matched by `key`. When an item changes, its row keeps its views and its dynamic values
+ * (`() => item().name`) show the new item; a row whose item is the same is left alone by `update()` (Android, iOS).
+ */
+export extern fn keyed<T extends Equatable>(items: () => T[], key: (T) => int, row: (item: () => T) => View): View
+/**
+ * The platform's list for long lists: RecyclerView on Android, UICollectionView on iOS. Only the rows near the
+ * screen have views, and a row's views are kept and get the next item, so `row` reads its item through `item()`.
+ * `header` scrolls with the rows. Use it as a screen's root: it scrolls itself. On the web, GTK and GPUI it is a
+ * column of every row.
+ */
+export extern fn flatList<T extends Equatable>(header: View, items: () => T[], row: (item: () => T) => View): View
 /** The view of `show` while `cond` is true. `show` makes it again each time `cond` turns true. */
 export extern fn when(cond: () => bool, show: () => View): View
 /** Runs each dynamic value again and writes the changed ones to the views. */

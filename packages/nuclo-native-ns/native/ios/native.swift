@@ -222,6 +222,16 @@ func list<T: Equatable>(_ items: @escaping () -> [T], _ render: @escaping (T, In
   }
 }
 
+/// Rows matched by key: a kept row reads its new item through the getter (the runtime's keyedList).
+func keyed<T: Equatable>(_ items: @escaping () -> [T], _ key: @escaping (T) -> Int32, _ row: @escaping (@escaping () -> T) -> View) -> View {
+  ui { Nuclo.keyedList({ items() }, { AnyHashable(key($0)) }, { item in row({ item() }) as? Nuclo.Node }) }
+}
+
+/// The runtime's flatList: a UICollectionView.
+func flatList<T: Equatable>(_ header: View, _ items: @escaping () -> [T], _ row: @escaping (@escaping () -> T) -> View) -> View {
+  ui { Nuclo.flatList(header as? Nuclo.Node, { items() }, { item in row({ item() }) as? Nuclo.Node }) }
+}
+
 /// A `when` branch is made each time it opens.
 func when(_ cond: @escaping () -> Bool, _ show: @escaping () -> View) -> View {
   ui { Nuclo.when({ cond() }, { [show()] }) }

@@ -1,5 +1,5 @@
 // NucloRuntime.kt — the Android runtime for apps compiled by nuclo-native-ts. Android Views and the
-// Kotlin standard library only: no AndroidX, no kotlinx (async runs on stdlib coroutines).
+// Kotlin standard library, plus Material Components and RecyclerView (flatList); no kotlinx (async runs on stdlib coroutines).
 //
 // The model is nuclo's: builders create native views once; `update()` re-runs the dynamic values
 // (each dirty-checked against its last value before a view is touched) and reconciles list(),
@@ -825,7 +825,10 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
      * A screen that scrolls itself: its root is a scroller, or has one as a child (a chat's thread over a
      * fixed composer, a list under a header that stays). The page around it does not scroll then.
      */
-    internal val scrollsItself get() = scrolls || (flex != null && children.flatMap { it.flatViews }.any { it.scrolls && it.view is ScrollView })
+    /** A platform list (flatList): it scrolls itself, so a screen puts no scroll view around it. */
+    internal var scroller = false
+
+    internal val scrollsItself get() = scroller || scrolls || (flex != null && children.flatMap { it.flatViews }.any { it.scrolls && it.view is ScrollView })
 
     /** The nearest node with a view: where this node's views are inserted. */
     private val host: Node?
@@ -2349,6 +2352,124 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
         }
     }
     fragment.reconcile?.invoke()
+}
+
+// ---------------------------------------------------------------------------
+// flatList(), keyedList()
+// ---------------------------------------------------------------------------
+
+/** A kept row shows another item: its dynamic values, lists and styles run again (refresh without its once-per-pass guard). */
+internal fun rebind(n: Node) {
+    n.reconcile?.invoke()
+    for (b in n.bindings) b()
+    n.applyStyle()
+    for (c in n.children) rebind(c)
+}
+
+private class FlatHolder<T>(val box: FrameLayout) : androidx.recyclerview.widget.RecyclerView.ViewHolder(box) {
+    var item: T? = null
+    var node: Node? = null
+}
+
+/**
+ * The platform's list for long lists: a RecyclerView. Only the rows near the screen have views. A row is built
+ * once, by `row` with a getter of its item, and its views are reused for the next item: a bind sets the item and
+ * runs the row's bindings. `header` (optional) scrolls with the rows. update() reads the items again and tells the
+ * list only the range between their common start and common end, so rows added past the screen leave the rows on
+ * screen alone. The list scrolls itself: as a screen's root it fills the screen, with no scroll view around it.
+ * Needs androidx.recyclerview (Material brings it).
+ */
+fun <T> flatList(header: Node?, items: () -> List<T>, row: (() -> T) -> Node?): Node {
+    val ctx = Runtime.activity
+    val match = ViewGroup.LayoutParams.MATCH_PARENT
+    val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+    header?.applyStylesDeep()
+    val first = if (header != null) 1 else 0
+    var data: List<T> = ArrayList(items())
+    val list = androidx.recyclerview.widget.RecyclerView(ctx)
+    list.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(ctx)
+    list.itemAnimator = null
+    val adapter = object : androidx.recyclerview.widget.RecyclerView.Adapter<FlatHolder<T>>() {
+        override fun getItemCount() = data.size + first
+        override fun getItemViewType(position: Int) = if (position < first) 0 else 1
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int): FlatHolder<T> {
+            val box = FrameLayout(ctx).apply { layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(match, wrap) }
+            if (type == 0 && header != null) {
+                (header.view?.parent as? ViewGroup)?.removeView(header.view)
+                box.addView(header.view, FrameLayout.LayoutParams(match, wrap))
+            }
+            return FlatHolder(box)
+        }
+        override fun onBindViewHolder(holder: FlatHolder<T>, position: Int) {
+            if (position < first) return
+            holder.item = data[position - first]
+            val node = holder.node
+            if (node == null) {
+                @Suppress("UNCHECKED_CAST")
+                val built = row { holder.item as T } ?: return
+                built.applyStylesDeep()
+                holder.node = built
+                holder.box.addView(built.view, FrameLayout.LayoutParams(match, wrap))
+            } else {
+                rebind(node)
+            }
+        }
+    }
+    list.adapter = adapter
+    val node = Node(Node.Kind.Native, "native", list)
+    node.scroller = true
+    // The items again (a copy: the program may change its list in place); only the changed range is announced.
+    node.bindings.add {
+        val next = ArrayList(items())
+        val old = data
+        val min = minOf(old.size, next.size)
+        var start = 0
+        while (start < min && (old[start] === next[start] || old[start] == next[start])) start++
+        var end = 0
+        while (end < min - start && old[old.size - 1 - end].let { it === next[next.size - 1 - end] || it == next[next.size - 1 - end] }) end++
+        val oldMid = old.size - start - end
+        val newMid = next.size - start - end
+        data = next
+        val changed = minOf(oldMid, newMid)
+        if (changed > 0) adapter.notifyItemRangeChanged(first + start, changed)
+        if (newMid > oldMid) adapter.notifyItemRangeInserted(first + start + changed, newMid - oldMid)
+        else if (oldMid > newMid) adapter.notifyItemRangeRemoved(first + start + changed, oldMid - newMid)
+    }
+    if (header != null) {
+        node.children.add(header)
+        header.parent = node
+    }
+    return node
+}
+
+/** A keyed row's item and the row made for it; list() matches the boxes by identity (a plain class). */
+private class Keyed<T>(var value: T) {
+    var node: Node? = null
+}
+
+/**
+ * One row for each item, matched by `key` (a map). A row whose item changed keeps its views, and the update pass
+ * that follows runs its bindings, which read the new item through the getter; a row whose item is the same is left
+ * as it is (`unchanged`, React's `memo`). New keys get new rows, gone keys lose theirs.
+ */
+fun <T> keyedList(items: () -> List<T>, key: (T) -> Any?, row: (() -> T) -> Node?): NodeMod {
+    var last = HashMap<Any?, Keyed<T>>()
+    return list({
+        val next = HashMap<Any?, Keyed<T>>(last.size * 2)
+        val boxes = items().map { x ->
+            val k = key(x)
+            val old = last[k]
+            val box = if (old != null) {
+                old.node?.unchanged = old.value == x
+                old.value = x
+                old
+            } else Keyed(x)
+            next[k] = box
+            box
+        }
+        last = next
+        boxes
+    }) { box, _ -> row { box.value }.also { box.node = it } }
 }
 
 // ---------------------------------------------------------------------------

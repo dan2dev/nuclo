@@ -368,6 +368,35 @@ export function list<T>(items: () => T[], render: (item: T, index: number) => Vi
   }, (snap, i) => render(copy(snap.v), i)) as unknown as View;
 }
 
+/** Rows matched by key: a kept row reads its new item through the getter. */
+export function keyed<T>(items: () => T[], key: (item: T) => number, row: (item: () => T) => View): View {
+  let last = new Map<number, { v: T }>();
+  return nlist(() => {
+    const next = new Map<number, { v: T }>();
+    const boxes = items().map((x) => {
+      const k = key(x);
+      const box = last.get(k) ?? { v: x };
+      box.v = copy(x);
+      next.set(k, box);
+      return box;
+    });
+    last = next;
+    return boxes;
+  }, (box) => row(() => box.v)) as unknown as View;
+}
+
+/** The web has no recycling list here: a column of the header and every row, kept by position. */
+export function flatList<T>(header: View, items: () => T[], row: (item: () => T) => View): View {
+  let boxes: { v: T }[] = [];
+  const rows = nlist(() => {
+    const next = items();
+    next.forEach((x, i) => { if (i < boxes.length) boxes[i].v = copy(x); else boxes.push({ v: copy(x) }); });
+    boxes = boxes.slice(0, next.length);
+    return boxes;
+  }, (box) => row(() => box.v)) as unknown as View;
+  return el("div", [{ tag: "Part", v0: header }, { tag: "Part", v0: rows }] as Mod[]);
+}
+
 /** The branch is built each time it opens, as on the native platforms. */
 export const when = (cond: () => boolean, show: () => View): View => nwhen(cond, ((parent: never, i: never) => (show() as never as (p: never, i: never) => never)(parent, i)) as never) as unknown as View;
 

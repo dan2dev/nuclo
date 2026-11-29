@@ -369,6 +369,57 @@ pub fn list<T: Clone + PartialEq + 'static>(items: Rc<dyn Fn() -> List<T>>, rend
   nu::list(items, Rc::new(move |x: Rc<T>, i| node(render((*x).clone(), i as i32)))).into()
 }
 
+/// Rows matched by key: a kept row reads its new item through the getter. (The Rust runtime runs every row's
+/// bindings on update(): it has no `unchanged` skip yet.)
+pub fn keyed<T: Clone + PartialEq + 'static>(items: Rc<dyn Fn() -> List<T>>, key: Rc<dyn Fn(T) -> i32>, row: Rc<dyn Fn(Rc<dyn Fn() -> T>) -> View>) -> View {
+  let last: RefCell<std::collections::HashMap<i32, Rc<RefCell<T>>>> = RefCell::default();
+  let items = Rc::new(move || {
+    let mut old = last.take();
+    let mut next = std::collections::HashMap::new();
+    let boxes: Vec<Rc<RefCell<T>>> = items()
+      .iter()
+      .map(|x| {
+        let k = key(x.clone());
+        let b = match old.remove(&k) {
+          Some(b) => {
+            *b.borrow_mut() = x.clone();
+            b
+          }
+          None => Rc::new(RefCell::new(x.clone())),
+        };
+        next.insert(k, b.clone());
+        b
+      })
+      .collect();
+    *last.borrow_mut() = next;
+    nu::Arr::from(boxes)
+  });
+  nu::list(items, Rc::new(move |b: Rc<RefCell<T>>, _| node(row(Rc::new(move || b.borrow().clone()))))).into()
+}
+
+/// GTK and GPUI have no recycling list here: a column of the header and every row, kept by position.
+pub fn flat_list<T: Clone + PartialEq + 'static>(header: View, items: Rc<dyn Fn() -> List<T>>, row: Rc<dyn Fn(Rc<dyn Fn() -> T>) -> View>) -> View {
+  let last: RefCell<Vec<Rc<RefCell<T>>>> = RefCell::default();
+  let items = Rc::new(move || {
+    let mut boxes = last.take();
+    let next = items();
+    let mut n = 0;
+    for (i, x) in next.iter().enumerate() {
+      if i < boxes.len() {
+        *boxes[i].borrow_mut() = x.clone();
+      } else {
+        boxes.push(Rc::new(RefCell::new(x.clone())));
+      }
+      n = i + 1;
+    }
+    boxes.truncate(n);
+    *last.borrow_mut() = boxes.clone();
+    nu::Arr::from(boxes)
+  });
+  let rows: View = nu::list(items, Rc::new(move |b: Rc<RefCell<T>>, _| node(row(Rc::new(move || b.borrow().clone()))))).into();
+  nu::div(vec![header, rows]).into()
+}
+
 pub fn when(cond: Rc<dyn Fn() -> bool>, show: Rc<dyn Fn() -> View>) -> View {
   nu::when(cond, Rc::new(move || vec![show()])).into()
 }

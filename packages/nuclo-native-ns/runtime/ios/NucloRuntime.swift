@@ -858,6 +858,8 @@ private func points(_ value: Double?) -> CGFloat? {
     private var lastText: String?
     /// The label shows an attributed string (see Style.richText).
     private var rich = false
+    /// The label's text alignment, which an attributed text carries in its paragraph style.
+    private var labelAlignment: NSTextAlignment = .natural
 
     var classes: [Style] = [] { didSet { staleBase() } }
     var dynamicClass: (@MainActor () -> StyleClass)? { didSet { staleBase() } }
@@ -974,8 +976,11 @@ private func points(_ value: Double?) -> CGFloat? {
 
     /// A screen that scrolls itself: its root is a scroller, or has one as a child (a chat's thread over a
     /// fixed composer, a list under a header that stays). The page around it does not scroll then.
+    /// A platform list (flatList): it scrolls itself, so a screen puts no scroll view around it.
+    var scroller = false
+
     var scrollsItself: Bool {
-        scrolls || (flex != nil && children.flatMap { $0.flatViews }.contains { $0.scrolls && ($0.view as? ScrollBox)?.isVertical == true })
+        scroller || scrolls || (flex != nil && children.flatMap { $0.flatViews }.contains { $0.scrolls && ($0.view as? ScrollBox)?.isVertical == true })
     }
 
     /// The view the content sits in: a scrolling box's container is inside its `view`.
@@ -1068,7 +1073,7 @@ private func points(_ value: Double?) -> CGFloat? {
         }
         let s = computed
         let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = label.textAlignment
+        paragraph.alignment = labelAlignment
         if s.numberOfLines != nil { paragraph.lineBreakMode = .byTruncatingTail }
         // Every runtime sets a line 1.2 times its font size, in whole points, unless the style says otherwise.
         let lineHeight = s.lineHeightPoints
@@ -1268,12 +1273,18 @@ private func points(_ value: Double?) -> CGFloat? {
             // Back to a plain string: the attributes of the last one must not stay on the label.
             if rich && !s.richText { label.attributedText = nil }
             rich = s.richText
-            label.font = textFont(s)
-            label.textColor = parseColor(s.color) ?? UIColor.black
-            label.textAlignment = kind == .button ? .center : alignment
-            label.numberOfLines = s.numberOfLines.map { Int($0) } ?? 0
-            label.lineBreakMode = .byTruncatingTail
-            label.insets = s.insets
+            labelAlignment = kind == .button ? .center : alignment
+            // An attributed text carries its font, colour and alignment: setting them on the label too would make
+            // UIKit rebuild the label's content once for each (the largest cost of building a row).
+            if !rich {
+                label.font = textFont(s)
+                label.textColor = parseColor(s.color) ?? UIColor.black
+                label.textAlignment = labelAlignment
+            }
+            let lines = s.numberOfLines.map { Int($0) } ?? 0
+            if label.numberOfLines != lines { label.numberOfLines = lines }
+            if label.lineBreakMode != .byTruncatingTail { label.lineBreakMode = .byTruncatingTail }
+            if label.insets != s.insets { label.insets = s.insets }
             setText()
         }
     }
@@ -3358,6 +3369,298 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
         fragment.reconcile?()
     }
 }
+
+// MARK: - flatList(), keyedList()
+
+/// A kept row shows another item: its dynamic values, lists and dynamic styles run again (refresh without its
+/// once-per-pass guard). A static style stays as it is, as refresh leaves it.
+@MainActor func rebind(_ n: Node) {
+    n.reconcile?()
+    for b in n.bindings { b() }
+    if n.dynamicClass != nil || n.dynamicInline != nil { n.applyStyle() }
+    for c in n.children { rebind(c) }
+}
+
+/// A keyed row's item and the row made for it. `node` is weak: the row's getter holds the box, and a strong
+/// reference back would keep every removed row alive.
+private final class Keyed<T> {
+    var value: T
+    weak var node: Node?
+    init(_ value: T) { self.value = value }
+}
+
+/// One row for each item, matched by `key` (a dictionary). A row whose item changed keeps its views, and the update
+/// pass that follows runs its bindings, which read the new item through the getter; a row whose item is the same is
+/// left as it is (`unchanged`, React's `memo`). New keys get new rows, gone keys lose theirs.
+@MainActor public func keyedList<T: Equatable>(_ items: @escaping @MainActor () -> [T], _ key: @escaping @MainActor (T) -> AnyHashable, _ row: @escaping @MainActor (@escaping @MainActor () -> T) -> Node?) -> NodeMod {
+    var last: [AnyHashable: Keyed<T>] = [:]
+    return list({ () -> JsArray<Keyed<T>> in
+        var next: [AnyHashable: Keyed<T>] = [:]
+        next.reserveCapacity(last.count)
+        let boxes: [Keyed<T>] = items().map { x in
+            let k = key(x)
+            let box: Keyed<T>
+            if let old = last[k] {
+                box = old
+                old.node?.unchanged = old.value == x
+                old.value = x
+            } else {
+                box = Keyed(x)
+            }
+            next[k] = box
+            return box
+        }
+        last = next
+        return JsArray(boxes)
+    }, { box, _ in
+        let node = row({ box.value })
+        box.node = node
+        return node
+    })
+}
+
+#if canImport(UIKit)
+/// One column of self-sizing rows: section 0 is the header (when there is one), the last section the rows. It keeps
+/// one height per row, an estimate until the row's cell measures itself, and finds the rows in a rect by binary
+/// search: nothing is computed per row up front (a compositional layout with estimated heights lays out every item,
+/// 100 ms for 10,000; a UITableView makes a cell for every row when accessibility asks it for its elements).
+private final class FlatLayout: UICollectionViewLayout {
+    let first: Int
+    private let estimate: CGFloat = 76
+    /// The height of each item, header first; `tops[i]` is where item i starts.
+    private var heights: [CGFloat] = []
+    private var tops: [CGFloat] = [0]
+    private var counts = false
+
+    init(header: Bool) {
+        first = header ? 1 : 0
+        super.init()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func flat(_ path: IndexPath) -> Int { path.section == 0 && first == 1 ? 0 : first + path.item }
+    private func path(_ i: Int) -> IndexPath { i < first ? IndexPath(item: 0, section: 0) : IndexPath(item: i - first, section: first) }
+    private var width: CGFloat { collectionView?.bounds.width ?? 0 }
+
+    /// The tops again from item `i` on.
+    private func retop(from i: Int) {
+        if tops.count != heights.count + 1 { tops = [CGFloat](repeating: 0, count: heights.count + 1) }
+        var y = i == 0 ? 0 : tops[i]
+        for j in i..<heights.count {
+            tops[j] = y
+            y += heights[j]
+        }
+        tops[heights.count] = y
+    }
+
+    /// Rows `removed` at row `at` go and `inserted` new ones come: the heights around them stay.
+    func splice(at row: Int, removed: Int, inserted: Int) {
+        let i = first + row
+        guard i <= heights.count else { return }
+        heights.replaceSubrange(i..<min(i + removed, heights.count), with: [CGFloat](repeating: estimate, count: inserted))
+        retop(from: i)
+    }
+
+    override func prepare() {
+        guard let cv = collectionView, counts || heights.isEmpty else { return }
+        counts = false
+        let n = first + (cv.numberOfSections > first ? cv.numberOfItems(inSection: first) : 0)
+        // The rows that stay keep their measured heights; new ones start at the estimate.
+        if n < heights.count { heights.removeLast(heights.count - n) } else { heights += [CGFloat](repeating: estimate, count: n - heights.count) }
+        retop(from: 0)
+    }
+
+    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+        if context.invalidateEverything || context.invalidateDataSourceCounts { counts = true }
+        super.invalidateLayout(with: context)
+    }
+
+    override var collectionViewContentSize: CGSize { CGSize(width: width, height: tops.last ?? 0) }
+
+    private func attributes(_ i: Int) -> UICollectionViewLayoutAttributes {
+        let a = UICollectionViewLayoutAttributes(forCellWith: path(i))
+        a.frame = CGRect(x: 0, y: tops[i], width: width, height: heights[i])
+        return a
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard !heights.isEmpty else { return [] }
+        var lo = 0, hi = heights.count - 1
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if tops[mid + 1] <= rect.minY { lo = mid + 1 } else { hi = mid }
+        }
+        var out: [UICollectionViewLayoutAttributes] = []
+        var i = lo
+        while i < heights.count, tops[i] < rect.maxY {
+            out.append(attributes(i))
+            i += 1
+        }
+        return out
+    }
+
+    override func layoutAttributesForItem(at path: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let i = flat(path)
+        return i < heights.count ? attributes(i) : nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange bounds: CGRect) -> Bool { bounds.width != width }
+
+    /// A cell measured itself: its height replaces the estimate, and the rows below move.
+    override func shouldInvalidateLayout(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes, withOriginalAttributes original: UICollectionViewLayoutAttributes) -> Bool {
+        preferred.size.height != original.size.height
+    }
+
+    override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes, withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
+        let i = flat(preferred.indexPath)
+        if i < heights.count {
+            let delta = preferred.size.height - heights[i]
+            heights[i] = preferred.size.height
+            retop(from: i)
+            context.contentSizeAdjustment = CGSize(width: 0, height: delta)
+        }
+        return context
+    }
+}
+
+private final class FlatCell: UICollectionViewCell {
+    var node: Node?
+    var item: Any?
+
+    func show(_ next: Node) {
+        node = next
+        if let v = next.view { contentView.addSubview(v) }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let node else { return }
+        node.place(contentView.bounds)
+        node.view?.layoutIfNeeded()
+    }
+
+    /// The row's height for the cell's width, from nuclo's layout.
+    override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        guard let node else { return attributes }
+        let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
+        fitted.size.height = ceil(node.measure(maxWidth: attributes.size.width, exact: true).height)
+        return fitted
+    }
+}
+
+private final class FlatSource<T>: NSObject, UICollectionViewDataSource {
+    let header: Node?
+    let row: @MainActor (@escaping @MainActor () -> T) -> Node?
+    var data: [T]
+    var first: Int { header == nil ? 0 : 1 }
+
+    init(_ header: Node?, _ data: [T], _ row: @escaping @MainActor (@escaping @MainActor () -> T) -> Node?) {
+        self.header = header
+        self.data = data
+        self.row = row
+    }
+
+    func numberOfSections(in view: UICollectionView) -> Int { first + 1 }
+
+    func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int { section < first ? 1 : data.count }
+
+    func collectionView(_ view: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+        let cell = view.dequeueReusableCell(withReuseIdentifier: path.section < first ? "head" : "row", for: path) as! FlatCell
+        if path.section < first {
+            if cell.node == nil, let header { cell.show(header) }
+            return cell
+        }
+        cell.item = data[path.item]
+        if let node = cell.node {
+            rebind(node)
+            node.invalidateLayout()
+        } else if let node = row({ [unowned cell] in cell.item as! T }) {
+            node.applyStylesDeep()
+            cell.show(node)
+        }
+        return cell
+    }
+}
+
+/// The platform's list for long lists: a UICollectionView with FlatLayout. Only the cells near the screen exist. A
+/// row is built once, by `row` with a getter of its item, and its views are reused for the next item: a bind sets the
+/// item and runs the row's bindings. `header` (optional) scrolls with the rows. update() reads the items again and
+/// changes only the range between their common start and common end: rows that stay keep their cells, and only the
+/// changed rows on screen are bound again. The list scrolls itself: as a screen's root it fills the screen.
+@MainActor public func flatList<T: Equatable>(_ header: Node?, _ items: @escaping @MainActor () -> [T], _ row: @escaping @MainActor (@escaping @MainActor () -> T) -> Node?) -> Node {
+    header?.applyStylesDeep()
+    let layout = FlatLayout(header: header != nil)
+    let list = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    list.backgroundColor = .clear
+    list.register(FlatCell.self, forCellWithReuseIdentifier: "head")
+    list.register(FlatCell.self, forCellWithReuseIdentifier: "row")
+    let source = FlatSource(header, items(), row)
+    list.dataSource = source
+    let node = Node(.native, tag: "native", native: list)
+    node.scroller = true
+    node.bindings.append { [unowned list] in
+        let next = items()
+        let old = source.data
+        let n = min(old.count, next.count)
+        var start = 0
+        while start < n && old[start] == next[start] { start += 1 }
+        var end = 0
+        while end < n - start && old[old.count - 1 - end] == next[next.count - 1 - end] { end += 1 }
+        let oldMid = old.count - start - end
+        let newMid = next.count - start - end
+        guard oldMid > 0 || newMid > 0 else { return }
+        let changed = min(oldMid, newMid)
+        let section = source.first
+        source.data = next
+        // The changed rows on screen are bound again in place; the others get their item when they come on screen.
+        let shown = list.indexPathsForVisibleItems.filter { $0.section == section && $0.item >= start && $0.item < start + changed }
+        if oldMid == newMid {
+            if !shown.isEmpty { UIView.performWithoutAnimation { list.reconfigureItems(at: shown) } }
+            return
+        }
+        layout.splice(at: start + changed, removed: oldMid - changed, inserted: newMid - changed)
+        UIView.performWithoutAnimation {
+            list.performBatchUpdates {
+                if newMid > oldMid {
+                    list.insertItems(at: (start + changed..<start + newMid).map { IndexPath(item: $0, section: section) })
+                } else {
+                    list.deleteItems(at: (start + changed..<start + oldMid).map { IndexPath(item: $0, section: section) })
+                }
+                if !shown.isEmpty { list.reconfigureItems(at: shown) }
+            }
+        }
+    }
+    if let header {
+        node.children.append(header)
+        header.parent = node
+    }
+    return node
+}
+#else
+/// AppKit (macOS): a column of every row, kept by position; a row whose item changed shows the new one.
+@MainActor public func flatList<T: Equatable>(_ header: Node?, _ items: @escaping @MainActor () -> [T], _ row: @escaping @MainActor (@escaping @MainActor () -> T) -> Node?) -> Node {
+    var boxes: [Keyed<T>] = []
+    let rows = list({ () -> JsArray<Keyed<T>> in
+        let next = items()
+        for (i, x) in next.enumerated() {
+            if i < boxes.count {
+                boxes[i].node?.unchanged = boxes[i].value == x
+                boxes[i].value = x
+            } else {
+                boxes.append(Keyed(x))
+            }
+        }
+        boxes.removeLast(boxes.count - next.count)
+        return JsArray(boxes)
+    }, { box, _ in
+        let node = row({ box.value })
+        box.node = node
+        return node
+    })
+    return div(header, rows)
+}
+#endif
 
 // MARK: - when()
 
