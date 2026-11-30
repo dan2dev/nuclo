@@ -717,13 +717,16 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
     /** A row of a keyed list whose item is the same as at the last update: update() leaves it as it is (React's `memo`). */
     internal var unchanged = false
     /**
-     * A row a long list has not built yet (see list()): a node without a view that layout gives `lazyHeight()`, the height of a
-     * row already built. `build(width)` makes the real row in its place, and returns the list's fragment, whose views
-     * the caller syncs. ScreenView builds a row as it comes near the screen.
+     * A run of rows a long list has not built (see list()): one spacer, a node without a view that layout gives
+     * `lazyHeight()`, the rows' heights and the gaps between them. ScreenView builds rows as they come near the screen.
      */
     internal var lazyHeight: (() -> Float)? = null
-    /** Takes the width and the row's index in its fragment's children, as a hint: a search only when it is wrong. */
-    internal var build: ((Float, Int) -> Node?)? = null
+    /**
+     * A spacer (see list()) builds the rows of its run that meet `from..to` (px from its top): `build(width, hint, from,
+     * to)`, where `hint` is its index in its fragment's children, leaves spacers for the rest, and returns the fragment.
+     */
+    internal var build: ((Float, Int, Float, Float) -> Node?)? = null
+    internal var lazyRun: LazyRun? = null
     /** A lazy list's fragment: turns a built row back into a placeholder of `height` px (ScreenView, for far rows). */
     internal var release: ((Node, Float, Int) -> Unit)? = null
     internal val teardown = mutableListOf<() -> Unit>()
@@ -2071,9 +2074,7 @@ internal class ScreenView(context: Context, val root: Node, private val onEndRea
             val container = box.flex ?: continue
             val shift = topOf(box) ?: continue
             val far = ArrayList<Triple<Node, Float, Int>>()
-            // ponytail: every row of every list is looked at, O(rows) per pass. On iOS that was 0.45 ms of a 2.25 ms
-            // pass with 10,000 rows; the rest that grows with the rows is the column's layout, which places every
-            // placeholder again after each row built. A run of placeholders as one spacer would cut both.
+            // A list's children are its built rows and a spacer for each run of the others: a few dozen, however long the list.
             for ((index, row) in list.children.toList().withIndex()) {
                 val f = container.frameOf(row) ?: continue
                 val y = f[1] + shift
@@ -2081,7 +2082,7 @@ internal class ScreenView(context: Context, val root: Node, private val onEndRea
                 if (build != null) {
                     if (y + f[3] < top || y > bottom) continue
                     if (dryRun) return true
-                    val l = build(f[2], index) ?: continue
+                    val l = build(f[2], index, top - y, bottom - y) ?: continue
                     if (built.none { it === l }) built.add(l)
                 } else if (row.lazyHeight == null && (y + f[3] < keepTop || y > keepBottom) && (row.view as? ViewGroup)?.findFocus() == null) {
                     if (dryRun) return true
@@ -2427,54 +2428,112 @@ fun render(router: NRouter) = Runtime.render(router)
 // ---------------------------------------------------------------------------
 
 /** Rows keyed by identity (Kotlin `==` is identity for the generated classes): a row is rebuilt only when its item is new. */
+/** A spacer's rows (see list()): their indices, the sum of the heights known (released rows) and how many take the estimate. */
+internal class LazyRun(val rows: IntRange, val known: Float, val unknown: Int)
+
+/** A list's row: its item, its node once built (null if it renders nothing), and its height when released (0: none). */
+private class ListRow<T>(val item: T, var node: Node?, var built: Boolean, var height: Float)
+
 fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent ->
     val fragment = Node(Node.Kind.Fragment, "list")
     parent.append(fragment)
-    var rows: MutableList<Pair<T, Node?>> = ArrayList()
+    var rows: MutableList<ListRow<T>> = ArrayList()
     // The height a row takes, margins included: the first row built in place of a lazy one measures it.
     var estimate = 0f
-    fun lazyRow(): Node {
-        // No view: a placeholder is a frame in its column's layout, not a ViewGroup (about 10 KB each).
+    // Built rows' indices in `rows`, for release.
+    var indexOf = java.util.IdentityHashMap<Node, Int>()
+    fun est() = if (estimate > 0f) estimate else px(44.0)
+    fun rowHeight(i: Int) = if (rows[i].height > 0f) rows[i].height else est()
+    fun gap() = px(fragment.host?.computed?.gap ?: 0.0)
+    // The run of unbuilt rows `range`, its known heights summed.
+    fun part(range: IntRange): LazyRun {
+        var known = 0f
+        var unknown = 0
+        for (i in range) if (rows[i].height > 0f) known += rows[i].height else unknown++
+        return LazyRun(range, known, unknown)
+    }
+    fun height(run: LazyRun) = run.known + run.unknown * est() + gap() * maxOf(0, run.rows.count() - 1)
+    // One spacer for the unbuilt rows of `run`, with no view: a frame in its column's layout.
+    fun spacer(run: LazyRun): Node {
         val stand = Node(Node.Kind.Fragment, "lazy")
-        stand.lazyHeight = { if (estimate > 0f) estimate else px(44.0) }
-        stand.build = build@{ width, hint ->
-            stand.build = null
-            val i = if (hint < rows.size && rows[hint].second === stand) hint else rows.indexOfFirst { it.second === stand }
-            if (i < 0) return@build null
-            val real = render(rows[i].first, i)
-            rows[i] = rows[i].first to real
+        stand.parent = fragment
+        stand.lazyRun = run
+        stand.lazyHeight = { height(run) }
+        stand.build = build@{ width, hint, from, to ->
             val kids = fragment.children
             val c = if (hint < kids.size && kids[hint] === stand) hint else kids.indexOfFirst { it === stand }
-            if (c >= 0) {
+            if (c < 0) return@build null
+            // The rows of the run that meet from..to, walking from the end nearer to them.
+            val g = gap()
+            var first = run.rows.first
+            var last = run.rows.last + 1
+            val total = height(run)
+            if (from < total / 2) {
+                var y = 0f
+                while (first <= run.rows.last && y + rowHeight(first) < from) { y += rowHeight(first) + g; first++ }
+                last = first
+                while (last <= run.rows.last && y <= to) { y += rowHeight(last) + g; last++ }
+            } else {
+                var y = total
+                while (last > run.rows.first && y - rowHeight(last - 1) > to) { y -= rowHeight(last - 1) + g; last-- }
+                first = last
+                while (first > run.rows.first && y >= from) { y -= rowHeight(first - 1) + g; first-- }
+            }
+            if (first >= last) return@build null
+            val parts = ArrayList<Node>()
+            if (first > run.rows.first) parts.add(spacer(part(run.rows.first until first)))
+            val made = ArrayList<Node>()
+            for (i in first until last) {
+                val real = render(rows[i].item, i)
+                rows[i].node = real
+                rows[i].built = true
+                rows[i].height = 0f
                 if (real != null) {
                     real.parent = fragment
-                    fragment.children[c] = real
-                } else {
-                    fragment.children.removeAt(c)
+                    indexOf[real] = i
+                    made.add(real)
                 }
             }
-            if (real != null) {
-                real.applyStylesDeep()
-                if (estimate == 0f && width > 0f) {
-                    val m = real.computed.margins
-                    estimate = real.measure(width)[1] + m[0] + m[2]
-                }
+            parts.addAll(made)
+            if (last <= run.rows.last) parts.add(spacer(part(last..run.rows.last)))
+            fragment.children.removeAt(c)
+            fragment.children.addAll(c, parts)
+            for (real in made) real.applyStylesDeep()
+            val one = made.firstOrNull()
+            if (estimate == 0f && one != null && width > 0f) {
+                val m = one.computed.margins
+                estimate = one.measure(width)[1] + m[0] + m[2]
             }
             stand.destroy()
             fragment
         }
         return stand
     }
-    fragment.release = release@{ row, height, hint ->
+    // A built row far from the screen goes back to the spacers, joining its neighbours' runs.
+    fragment.release = release@{ row, h, hint ->
+        val i = indexOf.remove(row) ?: return@release
         val kids = fragment.children
-        val i = if (hint < rows.size && rows[hint].second === row) hint else rows.indexOfFirst { it.second === row }
         val c = if (hint < kids.size && kids[hint] === row) hint else kids.indexOfFirst { it === row }
-        if (i < 0 || c < 0) return@release
-        val stand = lazyRow()
-        if (height > 0f) stand.lazyHeight = { height }
-        stand.parent = fragment
-        fragment.children[c] = stand
-        rows[i] = rows[i].first to stand
+        if (c < 0) return@release
+        rows[i].node = null
+        rows[i].built = false
+        rows[i].height = h
+        var run = LazyRun(i..i, if (h > 0f) h else 0f, if (h > 0f) 0 else 1)
+        var lo = c
+        var hi = c
+        val prev = if (c > 0) kids[c - 1].lazyRun else null
+        if (prev != null && prev.rows.last + 1 == i) {
+            run = LazyRun(prev.rows.first..run.rows.last, prev.known + run.known, prev.unknown + run.unknown)
+            lo = c - 1
+        }
+        val next = if (c + 1 < kids.size) kids[c + 1].lazyRun else null
+        if (next != null && next.rows.first == i + 1) {
+            run = LazyRun(run.rows.first..next.rows.last, run.known + next.known, run.unknown + next.unknown)
+            hi = c + 1
+        }
+        for (k in lo..hi) if (k != c) kids[k].destroy()
+        for (k in hi downTo lo) kids.removeAt(k)
+        kids.add(lo, spacer(run))
         row.destroy()
     }
     fragment.reconcile = reconcile@{
@@ -2482,41 +2541,64 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
         // The same items in the same order (an update that moved and added nothing): the rows stay as they are,
         // with no map built.
         var same = next.size == rows.size
-        if (same) for (i in next.indices) if (rows[i].first !== next[i] && rows[i].first != next[i]) { same = false; break }
+        if (same) for (i in next.indices) if (rows[i].item !== next[i] && rows[i].item != next[i]) { same = false; break }
         if (same) return@reconcile
         // Old rows by item (identity for the generated classes, value for strings and numbers).
         val byItem = HashMap<Any?, ArrayDeque<Int>>(rows.size * 2)
-        rows.forEachIndexed { i, row -> byItem.getOrPut(row.first) { ArrayDeque() }.addLast(i) }
+        rows.forEachIndexed { i, row -> byItem.getOrPut(row.item) { ArrayDeque() }.addLast(i) }
         val used = BooleanArray(rows.size)
         val fresh = ArrayList<Node>()
-        val built = ArrayList<Pair<T, Node?>>(next.size)
+        val built = ArrayList<ListRow<T>>(next.size)
         var changed = next.size != rows.size
-        // A long list in a screen's column: a new row starts as a bare box of a row's height, and is built as it comes
-        // near the screen (ScreenView). Building 1,000 rows of views is most of creating them.
+        // A long list in a screen's column: new rows start unbuilt, a run of them as one spacer, and are built as they
+        // come near the screen (ScreenView). Building 1,000 rows of views is most of creating them.
         val screen = if (next.size > 50) fragment.lazyScreen else null
         val lazy = screen != null
         screen?.addLazyList(fragment)
         next.forEachIndexed { index, item ->
             val i = byItem[item]?.removeFirstOrNull()
-            if (i != null) {
+            val row = if (i != null) {
                 used[i] = true
                 if (i != index) changed = true
-                built.add(rows[i])
+                rows[i]
             } else {
-                val node = if (lazy) lazyRow() else render(item, index)
+                changed = true
+                ListRow(item, null, false, 0f)
+            }
+            // Not lazy (any more): every row is built.
+            if (!lazy && !row.built) {
+                val node = render(item, index)
                 node?.parent = fragment
                 node?.let(fresh::add)
-                built.add(item to node)
-                changed = true
+                row.node = node
+                row.built = true
+                row.height = 0f
+            }
+            built.add(row)
+        }
+        rows.forEachIndexed { i, row -> if (!used[i]) row.node?.destroy() }
+        rows = built
+        if (!changed) return@reconcile
+        for (kid in fragment.children) if (kid.lazyRun != null) kid.destroy()
+        val kids = ArrayList<Node>()
+        indexOf = java.util.IdentityHashMap()
+        var runStart = -1
+        for (i in 0..rows.size) {
+            if (i < rows.size && !rows[i].built) {
+                if (runStart < 0) runStart = i
+                continue
+            }
+            if (runStart >= 0) { kids.add(spacer(part(runStart until i))); runStart = -1 }
+            val node = if (i < rows.size) rows[i].node else null
+            if (node != null) {
+                node.parent = fragment
+                indexOf[node] = i
+                kids.add(node)
             }
         }
-        rows.forEachIndexed { i, row -> if (!used[i]) row.second?.destroy() }
-        rows = built
-        if (changed) {
-            fragment.children = built.mapNotNull { it.second }.toMutableList()
-            for (node in fresh) node.applyStylesDeep()
-            fragment.syncViews()
-        }
+        fragment.children = kids
+        for (node in fresh) node.applyStylesDeep()
+        fragment.syncViews()
     }
     fragment.reconcile?.invoke()
 }

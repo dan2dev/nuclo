@@ -165,6 +165,15 @@ public struct StyleAnimation: Equatable {
 }
 
 /// A struct cannot contain itself: a style's state styles (`pressed`…) sit behind a reference.
+/// A spacer's rows (see listFragment): their indices in the list, the sum of the heights known (rows built once,
+/// then released) and how many take the list's estimate.
+final class LazyRun {
+    var rows: Range<Int>
+    var known: CGFloat
+    var unknown: Int
+    init(_ rows: Range<Int>, _ known: CGFloat, _ unknown: Int) { self.rows = rows; self.known = known; self.unknown = unknown }
+}
+
 final class StyleRef: Equatable {
     let style: Style
     init(_ style: Style) { self.style = style }
@@ -862,12 +871,14 @@ private func points(_ value: Double?) -> CGFloat? {
             container.addSubview(view)
         }
     }
-    /// A row a long list has not built yet (see listFragment): a bare box that layout gives `lazyHeight()`, the height
-    /// of a row already built. `build` makes the real row in its place, and returns the list's fragment, whose views
-    /// the caller syncs. ScreenView.cull builds a row as it comes near the screen.
+    /// A run of rows a long list has not built (see listFragment): one spacer, a node without a view that layout gives
+    /// `lazyHeight()`, the rows' heights and the gaps between them. `build(hint, from, to)` builds the rows of the run
+    /// that meet `from...to` (points from the spacer's top), leaves spacers for the rest, and returns the list's
+    /// fragment, whose views the caller syncs; `hint` is the spacer's index in the fragment's children. ScreenView.cull
+    /// builds rows as they come near the screen.
     var lazyHeight: (@MainActor () -> CGFloat)?
-    /// Takes the row's index in its fragment's children as a hint: a search only when the hint is wrong.
-    var build: (@MainActor (Int) -> Node?)?
+    var build: (@MainActor (Int, CGFloat, CGFloat) -> Node?)?
+    var lazyRun: LazyRun?
     /// A lazy list's fragment: turns a built row back into a placeholder of its height (ScreenView.cull, for rows far
     /// from the screen).
     var release: (@MainActor (Node, Int) -> Void)?
@@ -2456,15 +2467,14 @@ final class ScreenView: UIScrollView, ScreenRoot, UIScrollViewDelegate {
                       box === content || box.isDescendant(of: content) else { continue }
                 let shift = box === content ? .zero : box.convert(CGPoint.zero, to: content)
                 var far: [(Node, Int)] = []
-                // ponytail: every row of every list is looked at, O(rows) per pass: 0.45 ms of a 2.25 ms pass with
-                // 10,000 rows (iOS Simulator). The rest that grows with the rows is the column's layout, which places
-                // every placeholder again after each row built; a run of placeholders as one spacer would cut both.
+                // A list's children are its built rows and a spacer for each run of the others: a few dozen, however
+                // long the list.
                 for (i, row) in list.children.enumerated() {
                     guard let f = row.placedFrame else { continue }
                     let y = f.minY + shift.y
                     if let build = row.build {
                         if y + f.height < top || y > bottom { continue }
-                        if let l = build(i), !built.contains(where: { $0 === l }) { built.append(l) }
+                        if let l = build(i, top - y, bottom - y), !built.contains(where: { $0 === l }) { built.append(l) }
                     } else if row.lazyHeight == nil, y + f.height < keepTop || y > keepBottom,
                               !(row.view.map(holdsFocus) ?? false) {
                         far.append((row, i))
@@ -2955,51 +2965,94 @@ public struct Attr: NodeMod {
     Attr { parent in
         let fragment = Node(.fragment, tag: "list")
         parent.append(fragment)
-        var rows: [(item: T, node: Node?)] = []
+        // A row: its item, its node once built (nil if it renders nothing), and, while it is not built, the height it
+        // had when it was released (0: never built, the estimate stands for it).
+        var rows: [(item: T, node: Node?, built: Bool, height: CGFloat)] = []
         /// The height a row takes, margins included: the first row built in place of a lazy one measures it.
         var estimate: CGFloat = 0
-        @MainActor func lazyRow() -> Node {
-            // No view: a placeholder is a frame in its column's layout, not a UIView.
+        /// Built rows' indices in `rows`, for release.
+        var indexOf: [ObjectIdentifier: Int] = [:]
+        func rowHeight(_ i: Int) -> CGFloat { rows[i].height > 0 ? rows[i].height : estimate > 0 ? estimate : 44 }
+        @MainActor func gap() -> CGFloat { CGFloat(fragment.host?.computed.gap ?? 0) }
+        /// The run of unbuilt rows `range`, its known heights summed.
+        func part(_ range: Range<Int>) -> LazyRun {
+            var known: CGFloat = 0, unknown = 0
+            for i in range { if rows[i].height > 0 { known += rows[i].height } else { unknown += 1 } }
+            return LazyRun(range, known, unknown)
+        }
+        /// One spacer for the unbuilt rows `run`, with no view: a frame in its column's layout.
+        @MainActor func spacer(_ run: LazyRun) -> Node {
             let stand = Node(.fragment, tag: "lazy")
-            stand.lazyHeight = { estimate > 0 ? estimate : 44 }
-            stand.build = { [unowned fragment, unowned stand] hint in
-                stand.build = nil
-                guard let i = hint < rows.count && rows[hint].node === stand ? hint : rows.firstIndex(where: { $0.node === stand })
-                else { return nil }
-                let real = render(rows[i].item, i)
-                rows[i].node = real
+            stand.parent = fragment
+            stand.lazyRun = run
+            stand.lazyHeight = { [unowned run] in
+                run.known + CGFloat(run.unknown) * (estimate > 0 ? estimate : 44) + gap() * CGFloat(max(0, run.rows.count - 1))
+            }
+            stand.build = { [unowned fragment, unowned stand, unowned run] hint, from, to in
                 let kids = fragment.children
-                if let c = hint < kids.count && kids[hint] === stand ? hint : kids.firstIndex(where: { $0 === stand }) {
+                guard let c = hint < kids.count && kids[hint] === stand ? hint : kids.firstIndex(where: { $0 === stand })
+                else { return nil }
+                // The rows of the run that meet from...to, walking from the end nearer to them.
+                let g = gap()
+                var first = run.rows.lowerBound, last = run.rows.upperBound
+                if from < stand.lazyHeight!() / 2 {
+                    var y: CGFloat = 0
+                    while first < run.rows.upperBound, y + rowHeight(first) < from { y += rowHeight(first) + g; first += 1 }
+                    last = first
+                    while last < run.rows.upperBound, y <= to { y += rowHeight(last) + g; last += 1 }
+                } else {
+                    var y = stand.lazyHeight!()
+                    while last > run.rows.lowerBound, y - rowHeight(last - 1) > to { y -= rowHeight(last - 1) + g; last -= 1 }
+                    first = last
+                    while first > run.rows.lowerBound, y >= from { y -= rowHeight(first - 1) + g; first -= 1 }
+                }
+                guard first < last else { return nil }
+                var parts: [Node] = []
+                if first > run.rows.lowerBound { parts.append(spacer(part(run.rows.lowerBound..<first))) }
+                var made: [Node] = []
+                for i in first..<last {
+                    let real = render(rows[i].item, i)
+                    rows[i] = (rows[i].item, real, true, 0)
                     if let real {
                         real.parent = fragment
-                        fragment.children[c] = real
-                    } else {
-                        fragment.children.remove(at: c)
+                        indexOf[ObjectIdentifier(real)] = i
+                        made.append(real)
                     }
                 }
-                if let real {
-                    real.applyStylesDeep()
-                    if estimate == 0, let w = stand.placedFrame?.width, w > 0 {
-                        let m = real.computed.margins
-                        estimate = real.measure(maxWidth: w).height + m.top + m.bottom
-                    }
+                parts += made
+                if last < run.rows.upperBound { parts.append(spacer(part(last..<run.rows.upperBound))) }
+                fragment.children.replaceSubrange(c...c, with: parts)
+                for real in made { real.applyStylesDeep() }
+                if estimate == 0, let real = made.first, let w = stand.placedFrame?.width, w > 0 {
+                    let m = real.computed.margins
+                    estimate = real.measure(maxWidth: w).height + m.top + m.bottom
                 }
                 stand.destroy()
                 return fragment
             }
             return stand
         }
+        /// A built row far from the screen goes back to the spacers, joining its neighbours' runs.
         fragment.release = { [unowned fragment] row, hint in
-            let kids = fragment.children
-            guard let i = hint < rows.count && rows[hint].node === row ? hint : rows.firstIndex(where: { $0.node === row }),
-                  let c = hint < kids.count && kids[hint] === row ? hint : kids.firstIndex(where: { $0 === row }) else { return }
+            guard let i = indexOf.removeValue(forKey: ObjectIdentifier(row)) else { return }
+            var kids = fragment.children
+            guard let c = hint < kids.count && kids[hint] === row ? hint : kids.firstIndex(where: { $0 === row }) else { return }
             let m = row.computed.margins
             let h = (row.placedFrame?.height ?? 0) + m.top + m.bottom
-            let stand = lazyRow()
-            if h > 0 { stand.lazyHeight = { h } }
-            stand.parent = fragment
-            fragment.children[c] = stand
-            rows[i].node = stand
+            rows[i] = (rows[i].item, nil, false, h)
+            var run = LazyRun(i..<i + 1, h > 0 ? h : 0, h > 0 ? 0 : 1)
+            var lo = c, hi = c
+            if c > 0, let prev = kids[c - 1].lazyRun, prev.rows.upperBound == i {
+                run = LazyRun(prev.rows.lowerBound..<run.rows.upperBound, prev.known + run.known, prev.unknown + run.unknown)
+                lo = c - 1
+            }
+            if c + 1 < kids.count, let next = kids[c + 1].lazyRun, next.rows.lowerBound == i + 1 {
+                run = LazyRun(run.rows.lowerBound..<next.rows.upperBound, run.known + next.known, run.unknown + next.unknown)
+                hi = c + 1
+            }
+            for k in lo...hi where k != c { kids[k].destroy() }
+            kids.replaceSubrange(lo...hi, with: [spacer(run)])
+            fragment.children = kids
             row.destroy()
         }
         fragment.reconcile = { [unowned fragment] in
@@ -3016,11 +3069,11 @@ public struct Attr: NodeMod {
             for (i, row) in rows.enumerated() { byKey[key(row.item), default: []].append(i) }
             var used = [Bool](repeating: false, count: rows.count)
             var fresh: [Node] = []
-            var built: [(item: T, node: Node?)] = []
+            var built: [(item: T, node: Node?, built: Bool, height: CGFloat)] = []
             built.reserveCapacity(next.count)
             var changed = next.count != rows.count
-            // A long list in a screen's column: a new row starts as a bare box of a row's height, and is built as it
-            // comes near the screen (ScreenView.cull). Building 1,000 rows of labels is most of creating them.
+            // A long list in a screen's column: new rows start unbuilt, a run of them as one spacer, and are built as
+            // they come near the screen (ScreenView.cull). Building 1,000 rows of labels is most of creating them.
             let screen = next.count > 50 ? fragment.lazyScreen : nil
             let lazy = screen != nil
             if let screen { screen.addLazyList(fragment) }
@@ -3032,22 +3085,38 @@ public struct Attr: NodeMod {
                     if i != index { changed = true }
                     built.append(rows[i])
                 } else {
-                    let node = lazy ? lazyRow() : render(item, index)
-                    if let node {
-                        node.parent = fragment
-                        fresh.append(node)
-                    }
-                    built.append((item, node))
+                    built.append((item, nil, false, 0))
                     changed = true
+                }
+                // Not lazy (any more): every row is built.
+                if !lazy, !built[index].built {
+                    let node = render(item, index)
+                    if let node { node.parent = fragment; fresh.append(node) }
+                    built[index] = (item, node, true, 0)
                 }
             }
             for (i, row) in rows.enumerated() where !used[i] { row.node?.destroy() }
             rows = built
-            if changed {
-                fragment.children = built.compactMap { $0.node }
-                for node in fresh { node.applyStylesDeep() }
-                fragment.syncViews()
+            guard changed else { return }
+            for kid in fragment.children where kid.lazyRun != nil { kid.destroy() }
+            var kids: [Node] = []
+            indexOf = [:]
+            var runStart: Int?
+            for i in 0...rows.count {
+                if i < rows.count, !rows[i].built {
+                    if runStart == nil { runStart = i }
+                    continue
+                }
+                if let start = runStart { kids.append(spacer(part(start..<i))); runStart = nil }
+                if i < rows.count, let node = rows[i].node {
+                    node.parent = fragment
+                    indexOf[ObjectIdentifier(node)] = i
+                    kids.append(node)
+                }
             }
+            fragment.children = kids
+            for node in fresh { node.applyStylesDeep() }
+            fragment.syncViews()
         }
         fragment.reconcile?()
     }
