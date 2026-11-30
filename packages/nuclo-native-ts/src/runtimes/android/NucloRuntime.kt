@@ -709,7 +709,10 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
      * the caller syncs. ScreenView builds a row as it comes near the screen.
      */
     internal var lazyHeight: (() -> Float)? = null
-    internal var build: ((Float) -> Node?)? = null
+    /** Takes the width and the row's index in its fragment's children, as a hint: a search only when it is wrong. */
+    internal var build: ((Float, Int) -> Node?)? = null
+    /** A lazy list's fragment: turns a built row back into a placeholder of `height` px (ScreenView, for far rows). */
+    internal var release: ((Node, Float, Int) -> Unit)? = null
     internal val teardown = mutableListOf<() -> Unit>()
 
     internal val mountCallbacks = mutableListOf<(View) -> Cleanup?>()
@@ -725,9 +728,9 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
 
     internal val classes = mutableListOf<Style>()
     internal var dynamicClass: (() -> StyleClass)? = null
-    internal var inline = Style()
+    internal var inline = NO_STYLE
     internal var dynamicInline: (() -> Style)? = null
-    internal var computed = Style()
+    internal var computed = NO_STYLE
         private set
     private var painted: Style? = null
     private var base: Style? = null
@@ -816,18 +819,29 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
     internal val scrolls get() = view !== flex && flex != null
 
     /** The nearest node with a view: where this node's views are inserted. */
-    private val host: Node?
+    internal val host: Node?
         get() {
             var n = parent
             while (n != null && n.view == null) n = n.parent
             return n
         }
 
-    /** The box's views are the column a ScreenView scrolls: its root's. */
-    internal val inScreenColumn: Boolean
+    /**
+     * The screen whose scrolling builds this list's rows as they come near (see list()): its views go in a column on
+     * that screen's page, the root's or a box's inside it, with no box that scrolls by itself or lays out a row between.
+     */
+    internal val lazyScreen: ScreenView?
         get() {
-            val h = host ?: return false
-            return (h.view?.parent as? ScreenView)?.root === h
+            val h = host ?: return null
+            if (h.computed.flexDirection == FlexDirection.Row || h.computed.flexWrap == FlexWrap.Wrap) return null
+            var n: Node? = h
+            while (n != null) {
+                val screen = n.view?.parent as? ScreenView
+                if (screen != null && screen.root === n) return screen
+                if (n.scrolls) return null
+                n = n.parent
+            }
+            return null
         }
 
     /** This node's views in order: its own, or a fragment's children's. */
@@ -1952,24 +1966,69 @@ internal class ScreenView(context: Context, val root: Node, private val onEndRea
         }
     }
 
+    /** The lists with rows still to build (list()): in the root's column or in a box inside it. */
+    private val lazyLists = ArrayList<java.lang.ref.WeakReference<Node>>()
+
+    internal fun addLazyList(list: Node) {
+        if (lazyLists.none { it.get() === list }) lazyLists.add(java.lang.ref.WeakReference(list))
+    }
+
+    /** A box's top in the content, from the frames of the last measure; null if one of them has none. */
+    private fun topOf(box: Node): Float? {
+        var y = 0f
+        var n = box
+        while (n !== root) {
+            val up = n.host ?: return null
+            y += up.flex?.frameOf(n)?.get(1) ?: return null
+            n = up
+        }
+        return y
+    }
+
     /** Builds the lazy rows near the screen; with `dryRun`, only says whether there is one. */
     private fun buildNear(dryRun: Boolean): Boolean {
-        val content = root.flex ?: return false
         val h = measuredHeight.toFloat()
-        if (content.items.size <= 50 || h <= 0f) return false
+        if (h <= 0f) return false
         val top = scrollY - h
         val bottom = scrollY + 2 * h
-        val lists = ArrayList<Node>()
-        for (item in content.items) {
-            val build = item.build ?: continue
-            val f = content.frameOf(item) ?: continue
-            if (f[1] + f[3] < top || f[1] > bottom) continue
-            if (dryRun) return true
-            val list = build(f[2]) ?: continue
-            if (lists.none { it === list }) lists.add(list)
+        // Built rows farther than this go back to placeholders, so a list scrolled through keeps only the rows around
+        // the screen: their views, nodes and bindings. A row holding the focus stays.
+        val keepTop = scrollY - 5 * h
+        val keepBottom = scrollY + 6 * h
+        val built = ArrayList<Node>()
+        lazyLists.removeAll { it.get() == null }
+        for (ref in lazyLists.toList()) {
+            val list = ref.get() ?: continue
+            val box = list.children.firstOrNull()?.host ?: continue
+            val container = box.flex ?: continue
+            val shift = topOf(box) ?: continue
+            val far = ArrayList<Triple<Node, Float, Int>>()
+            // ponytail: every row of every list is looked at, O(rows) per pass. On iOS that was 0.45 ms of a 2.25 ms
+            // pass with 10,000 rows; the rest that grows with the rows is the column's layout, which places every
+            // placeholder again after each row built. A run of placeholders as one spacer would cut both.
+            for ((index, row) in list.children.toList().withIndex()) {
+                val f = container.frameOf(row) ?: continue
+                val y = f[1] + shift
+                val build = row.build
+                if (build != null) {
+                    if (y + f[3] < top || y > bottom) continue
+                    if (dryRun) return true
+                    val l = build(f[2], index) ?: continue
+                    if (built.none { it === l }) built.add(l)
+                } else if (row.lazyHeight == null && (y + f[3] < keepTop || y > keepBottom) && (row.view as? ViewGroup)?.findFocus() == null) {
+                    if (dryRun) return true
+                    val m = row.computed.margins
+                    far.add(Triple(row, f[3] + m[0] + m[2], index))
+                }
+            }
+            val release = list.release
+            if (far.isNotEmpty() && release != null) {
+                for ((row, height, index) in far) release(row, height, index)
+                if (built.none { it === list }) built.add(list)
+            }
         }
-        for (list in lists) list.syncViews()
-        return lists.isNotEmpty()
+        for (list in built) list.syncViews()
+        return built.isNotEmpty()
     }
 
     /** The route's onEndReached, once per content height: a page that arrives makes the content taller, and the next end counts again. */
@@ -2295,18 +2354,18 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
     var rows: MutableList<Pair<T, Node?>> = ArrayList()
     // The height a row takes, margins included: the first row built in place of a lazy one measures it.
     var estimate = 0f
-    // ponytail: build finds its row by a linear search, O(n) for each row built; a row index map if lists reach 100k rows.
     fun lazyRow(): Node {
         // No view: a placeholder is a frame in its column's layout, not a ViewGroup (about 10 KB each).
         val stand = Node(Node.Kind.Fragment, "lazy")
         stand.lazyHeight = { if (estimate > 0f) estimate else px(44.0) }
-        stand.build = build@{ width ->
+        stand.build = build@{ width, hint ->
             stand.build = null
-            val i = rows.indexOfFirst { it.second === stand }
+            val i = if (hint < rows.size && rows[hint].second === stand) hint else rows.indexOfFirst { it.second === stand }
             if (i < 0) return@build null
             val real = render(rows[i].first, i)
             rows[i] = rows[i].first to real
-            val c = fragment.children.indexOfFirst { it === stand }
+            val kids = fragment.children
+            val c = if (hint < kids.size && kids[hint] === stand) hint else kids.indexOfFirst { it === stand }
             if (c >= 0) {
                 if (real != null) {
                     real.parent = fragment
@@ -2327,6 +2386,18 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
         }
         return stand
     }
+    fragment.release = release@{ row, height, hint ->
+        val kids = fragment.children
+        val i = if (hint < rows.size && rows[hint].second === row) hint else rows.indexOfFirst { it.second === row }
+        val c = if (hint < kids.size && kids[hint] === row) hint else kids.indexOfFirst { it === row }
+        if (i < 0 || c < 0) return@release
+        val stand = lazyRow()
+        if (height > 0f) stand.lazyHeight = { height }
+        stand.parent = fragment
+        fragment.children[c] = stand
+        rows[i] = rows[i].first to stand
+        row.destroy()
+    }
     fragment.reconcile = reconcile@{
         val next = items()
         // The same items in the same order (an update that moved and added nothing): the rows stay as they are,
@@ -2343,7 +2414,9 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
         var changed = next.size != rows.size
         // A long list in a screen's column: a new row starts as a bare box of a row's height, and is built as it comes
         // near the screen (ScreenView). Building 1,000 rows of views is most of creating them.
-        val lazy = next.size > 50 && fragment.inScreenColumn
+        val screen = if (next.size > 50) fragment.lazyScreen else null
+        val lazy = screen != null
+        screen?.addLazyList(fragment)
         next.forEachIndexed { index, item ->
             val i = byItem[item]?.removeFirstOrNull()
             if (i != null) {

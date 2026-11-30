@@ -168,6 +168,8 @@ public struct StyleAnimation: Equatable {
 final class StyleRef: Equatable {
     let style: Style
     init(_ style: Style) { self.style = style }
+    /// The empty style, shared.
+    static let empty = StyleRef(Style())
     static func == (a: StyleRef, b: StyleRef) -> Bool { a === b || a.style == b.style }
 }
 
@@ -864,15 +866,29 @@ private func points(_ value: Double?) -> CGFloat? {
     /// of a row already built. `build` makes the real row in its place, and returns the list's fragment, whose views
     /// the caller syncs. ScreenView.cull builds a row as it comes near the screen.
     var lazyHeight: (@MainActor () -> CGFloat)?
-    var build: (@MainActor () -> Node?)?
+    /// Takes the row's index in its fragment's children as a hint: a search only when the hint is wrong.
+    var build: (@MainActor (Int) -> Node?)?
+    /// A lazy list's fragment: turns a built row back into a placeholder of its height (ScreenView.cull, for rows far
+    /// from the screen).
+    var release: (@MainActor (Node, Int) -> Void)?
     /// The size the parent's layout gave.
     var placedFrame: CGRect? { placed }
 
-    /// The box's views are the column a ScreenView culls: its root's.
-    var inCulledColumn: Bool {
-        guard let host, let screen = host.view?.superview as? ScreenView else { return false }
-        return screen.root === host
+    /// The screen whose scrolling builds this list's rows as they come near (see listFragment): its views go in a column
+    /// on that screen's page, the root's or a box's inside it, with no box that scrolls by itself or lays out a row in
+    /// between.
+    var lazyScreen: ScreenView? {
+        guard let host, host.computed.flexDirection != .row, host.computed.flexWrap != .wrap else { return nil }
+        var n: Node? = host
+        while let current = n {
+            if let screen = current.view?.superview as? ScreenView, screen.root === current { return screen }
+            if current.scrolls || current.scroller { return nil }
+            n = current.parent
+        }
+        return nil
     }
+    /// The view a lazy row's placed frame is in: its list's container.
+    var lazyContainer: UIView? { host?.innermost }
     /// Fragment teardown (into() leaving its region, a region going away).
     var teardown: [@MainActor () -> Void] = []
 
@@ -902,7 +918,10 @@ private func points(_ value: Double?) -> CGFloat? {
         }
     }
     var dynamicInline: (@MainActor () -> Style)? { didSet { staleBase() } }
-    private(set) var computed = Style()
+    /// The style in effect, boxed: a Style is 86 optional fields, about 1.3 KB, which every node would carry inline.
+    /// A box without a view shares its parent's.
+    private var computedRef = StyleRef.empty
+    var computed: Style { _read { yield computedRef.style } }
     /// Changes whenever `computed` does (see styleStamp).
     private(set) var computedStamp = 0
     /// The static part of the style (inherited, tag, classes, inline) of a node with a dynamic style,
@@ -1013,13 +1032,13 @@ private func points(_ value: Double?) -> CGFloat? {
     }
 
     /// The view the content sits in: a scrolling box's container is inside its `view`.
-    private var innermost: UIView? {
+    fileprivate var innermost: UIView? {
         if let flex { return flex }
         return view
     }
 
     /// The nearest node with a view: where this node's views are inserted.
-    private var host: Node? {
+    fileprivate var host: Node? {
         var n = parent
         while let current = n, current.view == nil { n = current.parent }
         return n
@@ -1147,7 +1166,7 @@ private func points(_ value: Double?) -> CGFloat? {
 
     func applyStyle() {
         guard let view else {
-            computed = lazyHeight != nil ? Style() : parent?.computed ?? Style()
+            computedRef = lazyHeight != nil ? .empty : parent?.computedRef ?? .empty
             computedStamp = parent?.computedStamp ?? -1
             return
         }
@@ -1197,7 +1216,7 @@ private func points(_ value: Double?) -> CGFloat? {
         if pressedNow, let pressed = s.pressed { s = s.merged(pressed) }
         let before = painted
         if s == before && !Runtime.shared.forcing { return }
-        computed = s
+        computedRef = StyleRef(s)
         hasPainted = true
         styleStamp += 1
         computedStamp = styleStamp
@@ -2428,24 +2447,60 @@ final class ScreenView: UIScrollView, ScreenRoot, UIScrollViewDelegate {
     /// they come near. Layout still places them, so the content keeps its height.
     /// A lazy row that comes near is built here, in the same layout pass, so the frame shows it: the rows built change
     /// the content's heights, so the screen is laid out again, and the rows that came near then are built in turn.
+    private func holdsFocus(_ v: UIView) -> Bool { v.isFirstResponder || v.subviews.contains { ($0 as? UIView).map(holdsFocus) ?? false } }
+
+    /// The lazy lists (listFragment): in the root's column or in a box inside it.
+    private var lazyLists: [Weak] = []
+    private struct Weak { weak var node: Node? }
+
+    func addLazyList(_ list: Node) {
+        if !lazyLists.contains(where: { $0.node === list }) { lazyLists.append(Weak(node: list)) }
+    }
+
     private func cull() {
-        guard let content = root.flex, content.items.count > 50, bounds.height > 0 else { return }
+        guard let content = root.flex, bounds.height > 0 else { return }
         for _ in 0..<4 {
             content.layoutIfNeeded()
             let top = contentOffset.y - bounds.height
             let bottom = contentOffset.y + 2 * bounds.height
-            var lists: [Node] = []
-            for item in content.items {
-                guard let f = item.view?.frame ?? item.placedFrame else { continue }
-                let far = f.maxY < top || f.minY > bottom
-                if !far, let build = item.build {
-                    if let list = build(), !lists.contains(where: { $0 === list }) { lists.append(list) }
-                } else {
-                    item.setCulled(far, in: content)
+            if content.items.count > 50 {
+                for item in content.items where item.lazyHeight == nil {
+                    guard let f = item.view?.frame else { continue }
+                    item.setCulled(f.maxY < top || f.minY > bottom, in: content)
                 }
             }
-            if lists.isEmpty { return }
-            for list in lists { list.syncViews() }
+            var built: [Node] = []
+            // Built rows farther than this go back to placeholders, so a list scrolled through keeps only the rows
+            // around the screen: their views, nodes and bindings. A row holding the focus stays.
+            let keepTop = contentOffset.y - 5 * bounds.height
+            let keepBottom = contentOffset.y + 6 * bounds.height
+            lazyLists.removeAll { $0.node == nil }
+            for entry in lazyLists {
+                guard let list = entry.node, let box = list.children.first?.lazyContainer,
+                      box === content || box.isDescendant(of: content) else { continue }
+                let shift = box === content ? .zero : box.convert(CGPoint.zero, to: content)
+                var far: [(Node, Int)] = []
+                // ponytail: every row of every list is looked at, O(rows) per pass: 0.45 ms of a 2.25 ms pass with
+                // 10,000 rows (iOS Simulator). The rest that grows with the rows is the column's layout, which places
+                // every placeholder again after each row built; a run of placeholders as one spacer would cut both.
+                for (i, row) in list.children.enumerated() {
+                    guard let f = row.placedFrame else { continue }
+                    let y = f.minY + shift.y
+                    if let build = row.build {
+                        if y + f.height < top || y > bottom { continue }
+                        if let l = build(i), !built.contains(where: { $0 === l }) { built.append(l) }
+                    } else if row.lazyHeight == nil, y + f.height < keepTop || y > keepBottom,
+                              !(row.view.map(holdsFocus) ?? false) {
+                        far.append((row, i))
+                    }
+                }
+                if !far.isEmpty, let release = list.release {
+                    for (row, i) in far { release(row, i) }
+                    if !built.contains(where: { $0 === list }) { built.append(list) }
+                }
+            }
+            if built.isEmpty { return }
+            for list in built { list.syncViews() }
             placeRoot()
         }
     }
@@ -3403,18 +3458,18 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
         var rows: [(item: T, node: Node?)] = []
         /// The height a row takes, margins included: the first row built in place of a lazy one measures it.
         var estimate: CGFloat = 0
-        // ponytail: build finds its row by a linear search, O(n) for each row built; a row index map if lists
-        // reach 100k rows.
         @MainActor func lazyRow() -> Node {
             // No view: a placeholder is a frame in its column's layout, not a UIView.
             let stand = Node(.fragment, tag: "lazy")
             stand.lazyHeight = { estimate > 0 ? estimate : 44 }
-            stand.build = { [unowned fragment, unowned stand] in
+            stand.build = { [unowned fragment, unowned stand] hint in
                 stand.build = nil
-                guard let i = rows.firstIndex(where: { $0.node === stand }) else { return nil }
+                guard let i = hint < rows.count && rows[hint].node === stand ? hint : rows.firstIndex(where: { $0.node === stand })
+                else { return nil }
                 let real = render(rows[i].item, i)
                 rows[i].node = real
-                if let c = fragment.children.firstIndex(where: { $0 === stand }) {
+                let kids = fragment.children
+                if let c = hint < kids.count && kids[hint] === stand ? hint : kids.firstIndex(where: { $0 === stand }) {
                     if let real {
                         real.parent = fragment
                         fragment.children[c] = real
@@ -3433,6 +3488,19 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
                 return fragment
             }
             return stand
+        }
+        fragment.release = { [unowned fragment] row, hint in
+            let kids = fragment.children
+            guard let i = hint < rows.count && rows[hint].node === row ? hint : rows.firstIndex(where: { $0.node === row }),
+                  let c = hint < kids.count && kids[hint] === row ? hint : kids.firstIndex(where: { $0 === row }) else { return }
+            let m = row.computed.margins
+            let h = (row.placedFrame?.height ?? 0) + m.top + m.bottom
+            let stand = lazyRow()
+            if h > 0 { stand.lazyHeight = { h } }
+            stand.parent = fragment
+            fragment.children[c] = stand
+            rows[i].node = stand
+            row.destroy()
         }
         fragment.reconcile = { [unowned fragment] in
             let next = items()
@@ -3453,7 +3521,9 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
             var changed = next.count != rows.count
             // A long list in a screen's column: a new row starts as a bare box of a row's height, and is built as it
             // comes near the screen (ScreenView.cull). Building 1,000 rows of labels is most of creating them.
-            let lazy = next.count > 50 && fragment.inCulledColumn
+            let screen = next.count > 50 ? fragment.lazyScreen : nil
+            let lazy = screen != nil
+            if let screen { screen.addLazyList(fragment) }
             for (index, item) in next.enumerated() {
                 let k = key(item)
                 if let i = byKey[k]?.first {

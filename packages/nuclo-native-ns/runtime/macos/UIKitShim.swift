@@ -112,6 +112,11 @@ final class TransformLayer: CALayer {
     }
 }
 
+extension UIView {
+    /// UIKit's: whether the view has the keyboard focus (AppKit keeps it on the window).
+    var isFirstResponder: Bool { window?.firstResponder === self }
+}
+
 @MainActor open class UIView: NSView {
     var parentView: UIView? { superview as? UIView }
 
