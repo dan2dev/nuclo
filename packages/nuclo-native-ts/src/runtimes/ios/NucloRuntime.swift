@@ -860,6 +860,19 @@ private func points(_ value: Double?) -> CGFloat? {
             container.addSubview(view)
         }
     }
+    /// A row a long list has not built yet (see listFragment): a bare box that layout gives `lazyHeight()`, the height
+    /// of a row already built. `build` makes the real row in its place, and returns the list's fragment, whose views
+    /// the caller syncs. ScreenView.cull builds a row as it comes near the screen.
+    var lazyHeight: (@MainActor () -> CGFloat)?
+    var build: (@MainActor () -> Node?)?
+    /// The size the parent's layout gave.
+    var placedFrame: CGRect? { placed }
+
+    /// The box's views are the column a ScreenView culls: its root's.
+    var inCulledColumn: Bool {
+        guard let host, let screen = host.view?.superview as? ScreenView else { return false }
+        return screen.root === host
+    }
     /// Fragment teardown (into() leaving its region, a region going away).
     var teardown: [@MainActor () -> Void] = []
 
@@ -1004,7 +1017,7 @@ private func points(_ value: Double?) -> CGFloat? {
     }
 
     /// This node's views in order: its own, or a fragment's children's.
-    var flatViews: [Node] { view != nil ? [self] : children.flatMap { $0.flatViews } }
+    var flatViews: [Node] { view != nil || lazyHeight != nil ? [self] : children.flatMap { $0.flatViews } }
 
     /// Puts the child views where the node tree says they are.
     func syncViews() {
@@ -1125,7 +1138,7 @@ private func points(_ value: Double?) -> CGFloat? {
 
     func applyStyle() {
         guard let view else {
-            computed = parent?.computed ?? Style()
+            computed = lazyHeight != nil ? Style() : parent?.computed ?? Style()
             computedStamp = parent?.computedStamp ?? -1
             return
         }
@@ -1370,7 +1383,8 @@ private func points(_ value: Double?) -> CGFloat? {
 
     /// Places the view at the frame its parent's layout computed.
     func place(_ next: CGRect) {
-        guard let view, next != placed else { return }
+        guard next != placed else { return }
+        guard let view else { placed = next; return }
         let before = placed
         let first = before == nil
         placed = next
@@ -1536,6 +1550,7 @@ private func points(_ value: Double?) -> CGFloat? {
     /// The border-box size this node takes when given at most `maxWidth`.
     /// `exact`: the width is decided (a flex share, a stretch), and only the height is asked.
     func measure(maxWidth: CGFloat, exact: Bool = false) -> CGSize {
+        if let lazyHeight { return CGSize(width: maxWidth < Flex.unbounded ? maxWidth : 0, height: lazyHeight()) }
         let s = computed
         var width = points(s.width) ?? s.widthPct.flatMap { maxWidth < Flex.unbounded ? maxWidth * CGFloat($0) / 100 : nil }
         var height = points(s.height)
@@ -2367,12 +2382,16 @@ final class ScreenView: UIScrollView, ScreenRoot, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         Runtime.shared.noteViewport(window.map { $0.frame.width } ?? bounds.width)
+        placeRoot()
+        cull()
+        checkEnd()
+    }
+
+    private func placeRoot() {
         let visible = bounds.height - adjustedContentInset.top - adjustedContentInset.bottom
         let size = CGSize(width: bounds.width, height: max(root.measure(maxWidth: bounds.width, exact: true).height, visible))
         root.place(CGRect(origin: .zero, size: size))
         if contentSize != size { contentSize = size }
-        cull()
-        checkEnd()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -2383,15 +2402,27 @@ final class ScreenView: UIScrollView, ScreenRoot, UIScrollViewDelegate {
     /// A long column (a list of rows): the boxes more than a screen away from what shows leave the view tree, since
     /// Core Animation keeps memory for every layer in it (about 110 MB for 1,000 rows of seven views), and come back as
     /// they come near. Layout still places them, so the content keeps its height.
+    /// A lazy row that comes near is built here, in the same layout pass, so the frame shows it: the rows built change
+    /// the content's heights, so the screen is laid out again, and the rows that came near then are built in turn.
     private func cull() {
         guard let content = root.flex, content.items.count > 50, bounds.height > 0 else { return }
-        content.layoutIfNeeded()
-        let top = contentOffset.y - bounds.height
-        let bottom = contentOffset.y + 2 * bounds.height
-        for item in content.items {
-            guard let v = item.view else { continue }
-            let f = v.frame
-            item.setCulled(f.maxY < top || f.minY > bottom, in: content)
+        for _ in 0..<4 {
+            content.layoutIfNeeded()
+            let top = contentOffset.y - bounds.height
+            let bottom = contentOffset.y + 2 * bounds.height
+            var lists: [Node] = []
+            for item in content.items {
+                guard let f = item.view?.frame ?? item.placedFrame else { continue }
+                let far = f.maxY < top || f.minY > bottom
+                if !far, let build = item.build {
+                    if let list = build(), !lists.contains(where: { $0 === list }) { lists.append(list) }
+                } else {
+                    item.setCulled(far, in: content)
+                }
+            }
+            if lists.isEmpty { return }
+            for list in lists { list.syncViews() }
+            placeRoot()
         }
     }
 
@@ -2870,6 +2901,39 @@ public struct Attr: NodeMod {
         let fragment = Node(.fragment, tag: "list")
         parent.append(fragment)
         var rows: [(item: T, node: Node?)] = []
+        /// The height a row takes, margins included: the first row built in place of a lazy one measures it.
+        var estimate: CGFloat = 0
+        // ponytail: build finds its row by a linear search, O(n) for each row built; a row index map if lists
+        // reach 100k rows.
+        @MainActor func lazyRow() -> Node {
+            // No view: a placeholder is a frame in its column's layout, not a UIView.
+            let stand = Node(.fragment, tag: "lazy")
+            stand.lazyHeight = { estimate > 0 ? estimate : 44 }
+            stand.build = { [unowned fragment, unowned stand] in
+                stand.build = nil
+                guard let i = rows.firstIndex(where: { $0.node === stand }) else { return nil }
+                let real = render(rows[i].item, i)
+                rows[i].node = real
+                if let c = fragment.children.firstIndex(where: { $0 === stand }) {
+                    if let real {
+                        real.parent = fragment
+                        fragment.children[c] = real
+                    } else {
+                        fragment.children.remove(at: c)
+                    }
+                }
+                if let real {
+                    real.applyStylesDeep()
+                    if estimate == 0, let w = stand.placedFrame?.width, w > 0 {
+                        let m = real.computed.margins
+                        estimate = real.measure(maxWidth: w).height + m.top + m.bottom
+                    }
+                }
+                stand.destroy()
+                return fragment
+            }
+            return stand
+        }
         fragment.reconcile = { [unowned fragment] in
             let next = items()
             // The same keys in the same order (an update that moved and added nothing): the rows stay as they are,
@@ -2887,6 +2951,9 @@ public struct Attr: NodeMod {
             var built: [(item: T, node: Node?)] = []
             built.reserveCapacity(next.count)
             var changed = next.count != rows.count
+            // A long list in a screen's column: a new row starts as a bare box of a row's height, and is built as it
+            // comes near the screen (ScreenView.cull). Building 1,000 rows of labels is most of creating them.
+            let lazy = next.count > 50 && fragment.inCulledColumn
             for (index, item) in next.enumerated() {
                 let k = key(item)
                 if let i = byKey[k]?.first {
@@ -2895,7 +2962,7 @@ public struct Attr: NodeMod {
                     if i != index { changed = true }
                     built.append(rows[i])
                 } else {
-                    let node = render(item, index)
+                    let node = lazy ? lazyRow() : render(item, index)
                     if let node {
                         node.parent = fragment
                         fresh.append(node)
