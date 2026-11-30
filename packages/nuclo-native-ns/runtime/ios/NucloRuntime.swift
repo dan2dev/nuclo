@@ -866,7 +866,7 @@ private func points(_ value: Double?) -> CGFloat? {
     var lazyHeight: (@MainActor () -> CGFloat)?
     var build: (@MainActor () -> Node?)?
     /// The size the parent's layout gave.
-    var placedSize: CGSize? { placed?.size }
+    var placedFrame: CGRect? { placed }
 
     /// The box's views are the column a ScreenView culls: its root's.
     var inCulledColumn: Bool {
@@ -1026,7 +1026,7 @@ private func points(_ value: Double?) -> CGFloat? {
     }
 
     /// This node's views in order: its own, or a fragment's children's.
-    var flatViews: [Node] { view != nil ? [self] : children.flatMap { $0.flatViews } }
+    var flatViews: [Node] { view != nil || lazyHeight != nil ? [self] : children.flatMap { $0.flatViews } }
 
     /// Puts the child views where the node tree says they are.
     func syncViews() {
@@ -1147,7 +1147,7 @@ private func points(_ value: Double?) -> CGFloat? {
 
     func applyStyle() {
         guard let view else {
-            computed = parent?.computed ?? Style()
+            computed = lazyHeight != nil ? Style() : parent?.computed ?? Style()
             computedStamp = parent?.computedStamp ?? -1
             return
         }
@@ -1392,7 +1392,8 @@ private func points(_ value: Double?) -> CGFloat? {
 
     /// Places the view at the frame its parent's layout computed.
     func place(_ next: CGRect) {
-        guard let view, next != placed else { return }
+        guard next != placed else { return }
+        guard let view else { placed = next; return }
         let before = placed
         let first = before == nil
         placed = next
@@ -2435,8 +2436,7 @@ final class ScreenView: UIScrollView, ScreenRoot, UIScrollViewDelegate {
             let bottom = contentOffset.y + 2 * bounds.height
             var lists: [Node] = []
             for item in content.items {
-                guard let v = item.view else { continue }
-                let f = v.frame
+                guard let f = item.view?.frame ?? item.placedFrame else { continue }
                 let far = f.maxY < top || f.minY > bottom
                 if !far, let build = item.build {
                     if let list = build(), !lists.contains(where: { $0 === list }) { lists.append(list) }
@@ -3406,7 +3406,8 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
         // ponytail: build finds its row by a linear search, O(n) for each row built; a row index map if lists
         // reach 100k rows.
         @MainActor func lazyRow() -> Node {
-            let stand = Node(.box, tag: "lazy")
+            // No view: a placeholder is a frame in its column's layout, not a UIView.
+            let stand = Node(.fragment, tag: "lazy")
             stand.lazyHeight = { estimate > 0 ? estimate : 44 }
             stand.build = { [unowned fragment, unowned stand] in
                 stand.build = nil
@@ -3423,7 +3424,7 @@ final class SheetGone: NSObject, UIAdaptivePresentationControllerDelegate {
                 }
                 if let real {
                     real.applyStylesDeep()
-                    if estimate == 0, let w = stand.placedSize?.width, w > 0 {
+                    if estimate == 0, let w = stand.placedFrame?.width, w > 0 {
                         let m = real.computed.margins
                         estimate = real.measure(maxWidth: w).height + m.top + m.bottom
                     }

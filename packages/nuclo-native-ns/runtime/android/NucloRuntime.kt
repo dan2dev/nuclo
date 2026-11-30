@@ -717,7 +717,7 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
     /** A row of a keyed list whose item is the same as at the last update: update() leaves it as it is (React's `memo`). */
     internal var unchanged = false
     /**
-     * A row a long list has not built yet (see list()): a bare box that layout gives `lazyHeight()`, the height of a
+     * A row a long list has not built yet (see list()): a node without a view that layout gives `lazyHeight()`, the height of a
      * row already built. `build(width)` makes the real row in its place, and returns the list's fragment, whose views
      * the caller syncs. ScreenView builds a row as it comes near the screen.
      */
@@ -853,7 +853,7 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
         }
 
     /** This node's views in order: its own, or a fragment's children's. */
-    internal val flatViews: List<Node> get() = if (view != null) listOf(this) else children.flatMap { it.flatViews }
+    internal val flatViews: List<Node> get() = if (view != null || lazyHeight != null) listOf(this) else children.flatMap { it.flatViews }
 
     internal fun syncViews() {
         val container = flex
@@ -923,7 +923,7 @@ class Node internal constructor(internal val kind: Kind, internal val tag: Strin
     internal fun applyStyle() {
         val v = view
         if (v == null) {
-            computed = parent?.computed ?: NO_STYLE
+            computed = if (lazyHeight != null) NO_STYLE else parent?.computed ?: NO_STYLE
             return
         }
         // The static part (inherited, tag, classes, inline) is merged once per parent style: an
@@ -2376,7 +2376,8 @@ fun <T> list(items: () -> List<T>, render: (T, Int) -> Node?) = NodeMod { parent
     var estimate = 0f
     // ponytail: build finds its row by a linear search, O(n) for each row built; a row index map if lists reach 100k rows.
     fun lazyRow(): Node {
-        val stand = Node(Node.Kind.Box, "lazy")
+        // No view: a placeholder is a frame in its column's layout, not a ViewGroup (about 10 KB each).
+        val stand = Node(Node.Kind.Fragment, "lazy")
         stand.lazyHeight = { if (estimate > 0f) estimate else px(44.0) }
         stand.build = build@{ width ->
             stand.build = null
