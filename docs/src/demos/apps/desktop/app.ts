@@ -14,7 +14,7 @@
 // closing a window, which rebuilds the windows list everywhere.
 import "nuclo";
 import { appearance, calendar, files, finance, kanban, notes, openFile, PROGRAMS, settings, terminal, type Program } from "./programs.ts";
-import { active, close, focus, minimize, move, open, requestClose, resize, setDesk, toggleMaximize, windows, winScopeId, type Win } from "./windows.ts";
+import { active, close, compact, focus, minimize, move, open, remove, requestClose, resize, setDesk, snap, toggleMaximize, unsnap, windows, winScopeId, type Frame, type Win, type Zone } from "./windows.ts";
 import { icon } from "./icons.ts";
 import { getEntry, loadDisk } from "./filesystem.ts";
 import { ContextMenu, contextMenuKey, contextMenuLifecycle, dismissContextMenu, showContextMenu } from "./context-menu.ts";
@@ -26,6 +26,7 @@ let clock = "--:--";
 let date = "";
 let booted = false;
 let diskLoaded = false;
+let snapZone: Zone = ""; // where the window being dragged would snap: drawn as a preview
 open(files);
 
 type Press = PointerEvent & { currentTarget: HTMLElement };
@@ -40,25 +41,80 @@ function raise(win: Win) {
   update(winScopeId(win), ...(prev && prev !== win ? [winScopeId(prev)] : []), "os-taskbar");
 }
 
+/** Where a window sits. Its style binding returns this, and a drag writes the same thing straight to the element. */
+const frame = (win: Win) => win.maximized
+  ? { translate: "none", width: "100%", height: "100%" }
+  : { translate: `${win.x}px ${win.y}px`, width: `${win.w}px`, height: `${win.h}px` };
+
 // A drag handle. Pointer capture keeps the moves coming to the handle even
 // outside the window, for a mouse, a pen or a finger (touch-action: none).
-function drag(win: Win, from: () => [number, number], to: (a: number, b: number) => void) {
-  let dx = 0;
-  let dy = 0;
+// A drag is the hot path: the moves are folded into one write per frame, and
+// that write goes to the frame's own style (a composited translate), so the
+// window's contents are not re-evaluated until the drag ends.
+// A title drag also snaps: let go at the top edge to maximize, at a side for
+// that half of the desktop, and pull a snapped window away to get it back.
+function drag(win: Win, from: () => [number, number], to: (a: number, b: number) => void, title = false) {
+  let dx = 0, dy = 0, a = 0, b = 0, raf = 0, startX = 0, startY = 0, armed = false;
+  let el: HTMLElement | null = null;
+  let desk: DOMRect;
+  const place = () => { raf = 0; if (!el) return; to(a, b); Object.assign(el.style, frame(win)); };
+  const preview = (zone: Zone) => { if (zone !== snapZone) { snapZone = zone; update("os-snap"); } };
   return {
     onPointerDown: (e: Press) => {
-      if (win.maximized || e.button !== 0) return;
+      if (e.button !== 0 || compact() || (win.maximized && !title)) return; // on a phone-sized desktop windows fill the screen and stay put
       e.currentTarget.setPointerCapture(e.pointerId);
-      const [a, b] = from();
+      el = e.currentTarget.closest<HTMLElement>("[data-os-window]")!;
+      desk = el.parentElement!.getBoundingClientRect();
+      [a, b] = from();
       dx = a - e.clientX;
       dy = b - e.clientY;
+      startX = e.clientX;
+      startY = e.clientY;
+      armed = !title; // a title drag starts after a few pixels, so a click or a double-click never moves the window
+      if (armed) el.dataset.moving = "";
     },
     onPointerMove: (e: Press) => {
-      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      to(e.clientX + dx, e.clientY + dy);
-      winUpdate(win); // only this window's frame moves
+      if (!el || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      if (!armed) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return;
+        armed = true;
+        el.dataset.moving = "";
+        if (win.maximized || win.restore) {
+          // Pulled off its snap: its own size again, still under the pointer.
+          const rect = el.getBoundingClientRect();
+          const ratio = (e.clientX - rect.left) / rect.width;
+          unsnap(win);
+          dx = -desk.left - ratio * win.w;
+          dy = rect.top - desk.top - e.clientY;
+          el.classList.remove(...s.maximized.className.split(" ")); // its binding catches up when the drag ends
+        }
+      }
+      a = e.clientX + dx;
+      b = e.clientY + dy;
+      raf ||= requestAnimationFrame(place);
+      if (title) {
+        const x = e.clientX - desk.left;
+        const halves = desk.width >= 600; // two windows side by side need the room
+        preview(e.clientY - desk.top <= 6 ? "max" : halves && x <= 6 ? "left" : halves && x >= desk.width - 6 ? "right" : "");
+      }
+    },
+    // Released or cancelled: land the last move, then let the bindings catch up once.
+    onLostPointerCapture: () => {
+      if (!el) return;
+      if (raf) { cancelAnimationFrame(raf); place(); }
+      delete el.dataset.moving;
+      el = null;
+      snap(win, snapZone);
+      preview("");
+      winUpdate(win);
     },
   };
+}
+
+/** A resize handle: the frame as the drag begins, then how far the pointer has gone. */
+function edge(win: Win, dir: string) {
+  let from: Frame = win;
+  return drag(win, () => { from = { x: win.x, y: win.y, w: win.w, h: win.h }; return [0, 0]; }, (dx, dy) => resize(win, dir, from, dx, dy));
 }
 
 function ConfirmDialog(win: Win) {
@@ -115,25 +171,26 @@ function WindowView(win: Win) {
     {
       "data-os-window": String(win.id),
       "aria-label": () => win.title,
-      class: () => cx(s.win, win === active() ? s.active : null, win.minimized ? s.minimized : null, win.maximized ? s.maximized : null).className,
-      style: () => {
-        const [left, top, width, height] = win.maximized ? ["0", "0", "100%", "100%"] : [win.x, win.y, win.w, win.h].map((n) => `${n}px`);
-        return { left, top, width, height, zIndex: String(win.z) };
-      },
+      class: () => cx(s.win, win === active() ? s.active : null, win.minimized ? s.minimized : null, win.maximized ? s.maximized : null, win.closing ? s.closing : null).className,
+      style: () => ({ ...frame(win), zIndex: String(win.z) }),
       onPointerDown: () => raise(win),
     },
     header(
       s.bar,
       { tabIndex: 0, "aria-haspopup": "menu", "aria-label": () => `${win.title} window controls`, onContextMenu: (e) => { focus(win); winUpdate(win, "os-taskbar"); showContextMenu(e, win.title, windowActions(win)); }, onKeyDown: (e) => { contextMenuKey(e, win.title, windowActions(win)); } },
-      div(s.title, { onDblClick: () => { toggleMaximize(win); winUpdate(win); } }, drag(win, () => [win.x, win.y], (x, y) => move(win, x, y)), icon(win.program.icon, 17), span(() => win.title), span(s.dirty, () => win.program.unsaved?.(win) ? "•" : "")),
+      div(s.title, { onDblClick: () => { toggleMaximize(win); winUpdate(win); } }, drag(win, () => [win.x, win.y], (x, y) => move(win, x, y), true), icon(win.program.icon, 17), span(() => win.title), span(s.dirty, () => win.program.unsaved?.(win) ? "•" : "")),
       button(s.ctl, { title: "Minimize", "aria-label": "Minimize", onClick: () => { minimize(win); winUpdate(win, "os-taskbar"); } }, icon("minimize", 15)),
-      button(s.ctl, { title: () => (win.maximized ? "Restore" : "Maximize"), "aria-label": "Maximize", "aria-pressed": () => String(win.maximized), onClick: () => { toggleMaximize(win); winUpdate(win); } }, icon("maximize", 14)),
+      button(s.ctl, s.ctlMax, { title: () => (win.maximized ? "Restore" : "Maximize"), "aria-label": "Maximize", "aria-pressed": () => String(win.maximized), onClick: () => { toggleMaximize(win); winUpdate(win); } }, icon("maximize", 14)),
       // Closing is structural: the windows list rebuilds, so one global update.
       button(s.ctl, s.close, { title: "Close", "aria-label": "Close", onClick: () => { requestClose(win); update(); } }, icon("close", 15)),
     ),
     div(s.body, win.program.view(win)),
-    div(s.grip, drag(win, () => [win.w, win.h], (w, h) => resize(win, w, h))),
+    // Every side and corner resizes. The corners come last, so they sit over the sides.
+    ...["n", "s", "e", "w", "nw", "ne", "sw"].map((dir) => div(s.edge, { "data-dir": dir }, edge(win, dir))),
+    div(s.grip, edge(win, "se")),
     when(() => win.confirming, into("os-modal", ConfirmDialog(win))),
+    // Closing: the frame fades out (see s.closing), then the window leaves the list.
+    when(() => win.closing, span({ hidden: true }, on("mount", () => { const id = setTimeout(() => { remove(win); update(); }, 140); return () => clearTimeout(id); }))),
   );
 }
 
@@ -195,6 +252,7 @@ export function Desktop() {
     {
       tabIndex: -1,
       "data-wallpaper": () => appearance.wallpaper,
+      "data-booted": () => String(booted), // false in the server's HTML: a phone keeps the windows hidden until it has put them away
       onContextMenu: (e) => {
         if (e.defaultPrevented) return;
         if ((e.target as Element).closest(".os-backdrop")) { e.preventDefault(); return; }
@@ -230,6 +288,8 @@ export function Desktop() {
               const win = windows.at(-1)!;
               move(win, el.clientWidth - win.w - 24, 36);
             }
+            // A phone starts on its home screen: the apps wait in the taskbar.
+            if (compact()) for (const win of windows) minimize(win);
             booted = true;
           }
           update();
@@ -243,8 +303,10 @@ export function Desktop() {
       }, onKeyDown: (e) => { if (e.target === e.currentTarget) contextMenuKey(e, "Desktop", desktopActions()); }, onPointerDown: () => { if (menuOpen) { menuOpen = false; update("os-taskbar"); } } },
       div(s.wallpaper, { "aria-hidden": "true" }, div(s.orbit), div(s.orbit, s.orbitTwo)),
       div(s.desktopHeading, strong("A little room to work."), span("Your files. Your ideas. Your pace.")),
-      div(s.icons, ...Object.values(PROGRAMS).slice(0, 7).map(Icon)),
+      div(s.icons, ...Object.values(PROGRAMS).map(Icon)),
       list(() => windows, WindowView),
+      // After the windows, one layer under the one being dragged.
+      div(s.snap, scope("os-snap"), { "aria-hidden": "true", "data-zone": () => snapZone, style: () => ({ zIndex: String((active()?.z ?? 1) - 1) }) }),
     ),
     footer(
       s.taskbar,

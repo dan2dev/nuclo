@@ -77,6 +77,10 @@ function CardView(win: KanbanWin, card: Card, column: Column) {
     div(s.kanbanCardHead,
       button(s.kanbanPriority, { title: "Change priority", class: () => cx(s.kanbanPriority, s[`kanbanP${card.priority}`]).className, onClick: () => { cyclePriority(card); refresh(); } }, () => PRIORITY[card.priority]),
       span(s.kanbanId, `#${card.id}`),
+      ...([[-1, "←", "previous"], [1, "→", "next"]] as const).map(([step, arrow, where]) => {
+        const to = columns[columns.indexOf(column) + step];
+        return button(s.kanbanIcon, s.kanbanMove, { title: `Move to the ${where} column`, "aria-label": `Move to the ${where} column`, disabled: !to, onClick: () => { moveCard(card, to); refresh(); } }, arrow);
+      }),
       button(s.kanbanIcon, { title: "Move to top", "aria-label": "Move to top", onClick: () => { moveCard(card, column, 0); refresh(); } }, "↑"),
       button(s.kanbanIcon, { title: "Delete", "aria-label": "Delete", onClick: () => { removeCard(card); refresh(); } }, "×"),
     ),
