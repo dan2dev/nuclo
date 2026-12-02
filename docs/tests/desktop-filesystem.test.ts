@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { available, children, createEntry, entries, getEntry, loadDisk, moveEntry, pathOf, renameEntry, resolvePath, restoreEntry, trashEntry, writeEntry } from "../src/demos/apps/desktop/filesystem.ts";
+import { available, children, createEntry, emptyTrash, entries, fmtSize, resetDisk, getEntry, loadDisk, moveEntry, pathOf, renameEntry, resolvePath, restoreEntry, trashEntry, writeEntry } from "../src/demos/apps/desktop/filesystem.ts";
 
 const initial = structuredClone(entries);
 const saved = new Map<string, string>();
@@ -51,4 +51,20 @@ test("invalid persisted trees cannot replace the working disk", () => {
   saved.set("nuclo-desktop-disk-v1", JSON.stringify(cycle));
   loadDisk();
   expect(pathOf("welcome")).toBe("/Documents/Welcome.txt");
+});
+
+test("emptying Trash deletes trashed items with their contents, and a reset brings the starter files back", () => {
+  const folder = createEntry("documents", "Old", "folder");
+  const inside = createEntry(folder.id, "Inside.txt", "file");
+  const kept = createEntry("documents", "Kept.txt", "file");
+  trashEntry(folder.id);
+  emptyTrash();
+  expect(getEntry(folder.id)).toBeUndefined();
+  expect(getEntry(inside.id)).toBeUndefined();
+  expect(getEntry(kept.id)).toBeDefined();
+  expect(entries.some((entry) => entry.trashed)).toBe(false);
+  resetDisk();
+  expect(getEntry(kept.id)).toBeUndefined();
+  expect(children("documents").map((entry) => entry.name)).toEqual(["Ideas.txt", "Welcome.txt"]);
+  expect([fmtSize(97), fmtSize(2048)]).toEqual(["97 B", "2.0 KB"]);
 });

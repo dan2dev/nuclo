@@ -1,23 +1,28 @@
 // app.ts: the desktop. The windows are a list() over one array of plain
 // objects, placed by a dynamic style. Raising a window only changes its
 // z-index, so its element never moves and whatever is typed in it stays.
-// The layout leaves two regions: the tray in the taskbar and a modal layer
+// The layout leaves two regions: the tray in the top bar and a modal layer
 // over everything. A window fills them with into() from inside itself, and
 // what it puts there lives as long as the window does: close a running Timer
 // and its tray icon goes with it. Close an unsaved note and the dialog that
 // asks first is written in the window but drawn above the whole desktop.
 //
+// The shell follows GNOME: a top bar with Activities, the clock and the tray,
+// a dock of programs under the workspace, and an overview with a search, the
+// open windows and the app grid.
+//
 // Updates are scoped: every window carries scope(winScopeId(win)), and the
-// taskbar, the clock and the context menu carry their own scopes, so a
+// top bar, the dock, the overview, the clock and the context menu carry their own, so a
 // keystroke in one window (or a chart hover) re-evaluates that window alone.
 // A plain update() is left for the rare structural changes — opening or
 // closing a window, which rebuilds the windows list everywhere.
 import "nuclo";
-import { appearance, calendar, files, finance, kanban, notes, openFile, PROGRAMS, settings, terminal, type Program } from "./programs.ts";
+import { calendar, files, finance, kanban, notes, openFile, PROGRAMS, settings, terminal, type Program } from "./programs.ts";
 import { active, close, compact, focus, minimize, move, open, remove, requestClose, resize, setDesk, snap, toggleMaximize, unsnap, windows, winScopeId, type Frame, type Win, type Zone } from "./windows.ts";
 import { icon } from "./icons.ts";
 import { getEntry, loadDisk } from "./filesystem.ts";
 import { ContextMenu, contextMenuKey, contextMenuLifecycle, dismissContextMenu, showContextMenu } from "./context-menu.ts";
+import { appearance, loadAppearance, theme } from "./settings.ts";
 import { s } from "./styles.ts";
 
 let menuOpen = false;
@@ -178,11 +183,11 @@ function WindowView(win: Win) {
     header(
       s.bar,
       { tabIndex: 0, "aria-haspopup": "menu", "aria-label": () => `${win.title} window controls`, onContextMenu: (e) => { focus(win); winUpdate(win, "os-taskbar"); showContextMenu(e, win.title, windowActions(win)); }, onKeyDown: (e) => { contextMenuKey(e, win.title, windowActions(win)); } },
-      div(s.title, { onDblClick: () => { toggleMaximize(win); winUpdate(win); } }, drag(win, () => [win.x, win.y], (x, y) => move(win, x, y), true), icon(win.program.icon, 17), span(() => win.title), span(s.dirty, () => win.program.unsaved?.(win) ? "•" : "")),
-      button(s.ctl, { title: "Minimize", "aria-label": "Minimize", onClick: () => { minimize(win); winUpdate(win, "os-taskbar"); } }, icon("minimize", 15)),
-      button(s.ctl, s.ctlMax, { title: () => (win.maximized ? "Restore" : "Maximize"), "aria-label": "Maximize", "aria-pressed": () => String(win.maximized), onClick: () => { toggleMaximize(win); winUpdate(win); } }, icon("maximize", 14)),
+      div(s.title, { onDblClick: () => { toggleMaximize(win); winUpdate(win); } }, drag(win, () => [win.x, win.y], (x, y) => move(win, x, y), true), span(() => win.title), span(s.dirty, () => win.program.unsaved?.(win) ? "•" : "")),
+      button(s.ctl, { title: "Minimize", "aria-label": "Minimize", onClick: () => { minimize(win); winUpdate(win, "os-taskbar"); } }, icon("minimize", 13)),
+      button(s.ctl, s.ctlMax, { title: () => (win.maximized ? "Restore" : "Maximize"), "aria-label": "Maximize", "aria-pressed": () => String(win.maximized), onClick: () => { toggleMaximize(win); winUpdate(win); } }, icon("maximize", 11)),
       // Closing is structural: the windows list rebuilds, so one global update.
-      button(s.ctl, s.close, { title: "Close", "aria-label": "Close", onClick: () => { requestClose(win); update(); } }, icon("close", 15)),
+      button(s.ctl, { title: "Close", "aria-label": "Close", onClick: () => { requestClose(win); update(); } }, icon("close", 13)),
     ),
     div(s.body, win.program.view(win)),
     // Every side and corner resizes. The corners come last, so they sit over the sides.
@@ -194,37 +199,73 @@ function WindowView(win: Win) {
   );
 }
 
-function TaskButton(win: Win) {
+const running = (program: Program) => windows.filter((win) => win.program === program && !win.closing);
+const matches = () => Object.values(PROGRAMS).filter((program) => program.name.toLowerCase().includes(search.toLowerCase()));
+
+/** Opens or closes the Activities overview: the top bar's button and the overview itself. */
+function overview(on: boolean) {
+  if (on === menuOpen) return;
+  menuOpen = on;
+  search = "";
+  update("os-topbar", "os-overview");
+}
+
+/** Opens a program in a new window. Structural: one global update. */
+function launch(program: Program) {
+  menuOpen = false;
+  open(program);
+  update();
+}
+
+// One dock icon per program, with a dot under it while it runs. A click opens
+// the program, or brings its window forward; on the window already in front
+// it minimizes it, and with several windows it goes round them.
+function DockItem(program: Program) {
+  const press = () => {
+    const mine = running(program);
+    if (!mine.length) return launch(program);
+    const front = active();
+    const next = front && mine.includes(front) ? mine.filter((win) => win !== front).sort((a, b) => a.z - b.z)[0] : mine.sort((a, b) => b.z - a.z)[0];
+    if (next) focus(next); else minimize(front!);
+    update(...[front, next].filter((win) => !!win).map((win) => winScopeId(win!)), "os-taskbar");
+  };
+  const actions = () => {
+    const top = running(program).sort((a, b) => b.z - a.z)[0];
+    return [{ label: top ? "New window" : `Open ${program.name}`, icon: program.icon, run: () => { open(program); } }, ...(top ? windowActions(top) : [])];
+  };
   return button(
-    s.task,
+    s.dockItem,
     {
-      class: () => cx(s.task, win === active() ? s.current : null, win.minimized ? s.faded : null).className,
+      title: program.name,
+      "aria-label": () => `${program.name}${running(program).length ? " · running" : ""}`,
       "aria-haspopup": "menu",
-      onContextMenu: (e) => showContextMenu(e, win.title, windowActions(win)),
-      onKeyDown: (e) => { contextMenuKey(e, win.title, windowActions(win)); },
-      title: () => win.title,
-      "aria-pressed": () => String(win === active()),
-      onClick: () => {
-        const prev = active();
-        if (win === prev) minimize(win);
-        else focus(win);
-        update(winScopeId(win), ...(prev && prev !== win ? [winScopeId(prev)] : []), "os-taskbar");
-      },
+      "data-running": () => String(running(program).length > 0),
+      "data-active": () => String(active()?.program === program),
+      onClick: press,
+      onContextMenu: (e) => showContextMenu(e, program.name, actions()),
+      onKeyDown: (e) => { contextMenuKey(e, program.name, actions()); },
     },
-    icon(win.program.icon, 18),
-    span(s.label, () => win.title),
+    span(s.glyph, { "data-app": program.icon }, icon(program.icon, 22)),
+    span(s.dockDot, { "aria-hidden": "true" }),
   );
 }
 
+/** An app icon with its name: the phone's home screen and the grid in the overview. */
 function Icon(program: Program) {
+  const actions = () => [{ label: `Open ${program.name}`, icon: program.icon, run: () => { open(program); } }];
   return button(
     s.icon,
     {
       "aria-haspopup": "menu",
-      onContextMenu: (e) => showContextMenu(e, program.name, [{ label: `Open ${program.name}`, icon: program.icon, run: () => { open(program); } }]),
-      onKeyDown: (e) => { contextMenuKey(e, program.name, [{ label: `Open ${program.name}`, icon: program.icon, run: () => { open(program); } }]); },
+      onContextMenu: (e) => showContextMenu(e, program.name, actions()),
+      onKeyDown: (e) => { contextMenuKey(e, program.name, actions()); },
       title: `Open ${program.name}`,
-      onClick: () => { open(program); update(); },
+      // On a phone an app is one screen: tapping its icon goes back to it. Elsewhere it opens another window.
+      onClick: () => {
+        const top = compact() ? running(program).sort((a, b) => b.z - a.z)[0] : undefined;
+        if (!top) return launch(program);
+        menuOpen = false; focus(top); update();
+      },
     },
     span(s.glyph, { "data-app": program.icon }, icon(program.icon, 25)),
     program.name,
@@ -241,7 +282,22 @@ function Clock() {
       const id = setInterval(tick, 30000);
       return () => clearInterval(id);
     }),
-    span(() => clock), span(s.clockDate, () => date),
+    span(() => date), span(() => clock),
+  );
+}
+
+// The Activities overview, over the workspace: a search, the open windows and
+// the app grid. Typing filters the apps, and Enter opens the first match.
+function Overview() {
+  return div(
+    s.overview,
+    { role: "dialog", "aria-label": "Activities", onClick: (e) => { if (e.target === e.currentTarget) overview(false); } },
+    input(s.overviewSearch, { type: "search", "aria-label": "Search apps", placeholder: "Type to search", value: () => search, onMount: (el) => el.focus(), onInput: (e) => { search = e.currentTarget.value; update("os-overview"); }, onKeyDown: (e) => { if (e.key === "Enter" && matches()[0]) launch(matches()[0]); } }),
+    when(() => !search && windows.some((win) => !win.closing),
+      div(s.overviewWindows, list(() => windows.filter((win) => !win.closing), (win) => button(s.overviewWindow, { title: () => win.title, onClick: () => { menuOpen = false; focus(win); update(); } }, span(s.glyph, { "data-app": win.program.icon }, icon(win.program.icon, 18)), span(() => win.title)))),
+    ),
+    div(s.overviewApps, list(matches, Icon)),
+    when(() => !matches().length, p(s.overviewEmpty, "No matching apps")),
   );
 }
 
@@ -252,17 +308,18 @@ export function Desktop() {
     {
       tabIndex: -1,
       "data-wallpaper": () => appearance.wallpaper,
+      "data-accent": () => appearance.accent,
+      "data-os-theme": theme,
       "data-booted": () => String(booted), // false in the server's HTML: a phone keeps the windows hidden until it has put them away
       onContextMenu: (e) => {
         if (e.defaultPrevented) return;
         if ((e.target as Element).closest(".os-backdrop")) { e.preventDefault(); return; }
         const id = (e.target as Element).closest("[data-os-window]")?.getAttribute("data-os-window");
         const win = windows.find((win) => String(win.id) === id);
-        menuOpen = false;
         showContextMenu(e, win?.title ?? "Desktop", win ? windowActions(win) : desktopActions());
       },
       onKeyDown: (e) => {
-        if (e.key === "Escape" && menuOpen) { e.stopPropagation(); menuOpen = false; update("os-taskbar"); }
+        if (e.key === "Escape" && menuOpen) { e.stopPropagation(); overview(false); }
         if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
         if ((e.target as Element).closest(".os-backdrop")) { e.preventDefault(); return; }
         const id = (e.target as Element).closest("[data-os-window]")?.getAttribute("data-os-window");
@@ -272,9 +329,25 @@ export function Desktop() {
     },
     on("mount", () => {
       if (!diskLoaded) { loadDisk(); diskLoaded = true; }
-      try { const saved = localStorage.getItem("nuclo-desktop-wallpaper"); if (saved && ["grove", "dusk", "slate"].includes(saved)) appearance.wallpaper = saved; } catch {}
+      loadAppearance();
+      // With the "auto" theme the desktop follows the page, then the system: watch both.
+      const system = matchMedia("(prefers-color-scheme: dark)");
+      const repaint = () => update();
+      const page = new MutationObserver(repaint);
+      system.addEventListener("change", repaint);
+      page.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
       update();
+      return () => { system.removeEventListener("change", repaint); page.disconnect(); };
     }),
+    // The top bar: Activities, the clock, and the tray, where programs put
+    // their own icons with into("os-tray", ...).
+    header(
+      s.topbar,
+      scope("os-topbar"),
+      button(s.topButton, { "aria-expanded": () => String(menuOpen), onClick: () => { dismissContextMenu(); overview(!menuOpen); } }, "Activities"),
+      Clock(),
+      div(s.tray, region({ id: "os-tray", type: "stack" }), button(s.topButton, { title: "Settings", "aria-label": "Settings", onClick: () => launch(settings) }, icon("settings", 15))),
+    ),
     div(
       s.desk,
       on("mount", (el) => {
@@ -288,7 +361,7 @@ export function Desktop() {
               const win = windows.at(-1)!;
               move(win, el.clientWidth - win.w - 24, 36);
             }
-            // A phone starts on its home screen: the apps wait in the taskbar.
+            // A phone starts on its home screen: the apps wait in the dock.
             if (compact()) for (const win of windows) minimize(win);
             booted = true;
           }
@@ -299,31 +372,28 @@ export function Desktop() {
       }),
       { tabIndex: 0, "aria-haspopup": "menu", "aria-label": "Desktop workspace", onContextMenu: (e) => {
         if ((e.target as Element).closest("[data-os-window], .os-icon")) return;
-        menuOpen = false; showContextMenu(e, "Desktop", desktopActions());
-      }, onKeyDown: (e) => { if (e.target === e.currentTarget) contextMenuKey(e, "Desktop", desktopActions()); }, onPointerDown: () => { if (menuOpen) { menuOpen = false; update("os-taskbar"); } } },
+        showContextMenu(e, "Desktop", desktopActions());
+      }, onKeyDown: (e) => { if (e.target === e.currentTarget) contextMenuKey(e, "Desktop", desktopActions()); } },
       div(s.wallpaper, { "aria-hidden": "true" }, div(s.orbit), div(s.orbit, s.orbitTwo)),
       div(s.desktopHeading, strong("A little room to work."), span("Your files. Your ideas. Your pace.")),
+      // The home screen of a phone-sized desktop; a wider one keeps its apps in the dock.
       div(s.icons, ...Object.values(PROGRAMS).map(Icon)),
       list(() => windows, WindowView),
       // After the windows, one layer under the one being dragged.
       div(s.snap, scope("os-snap"), { "aria-hidden": "true", "data-zone": () => snapZone, style: () => ({ zIndex: String((active()?.z ?? 1) - 1) }) }),
+      div(scope("os-overview"), when(() => menuOpen, Overview())),
     ),
+    // The dock: every program, and the grid that opens the overview.
     footer(
       s.taskbar,
       scope("os-taskbar"),
-      button(s.start, { "aria-expanded": () => String(menuOpen), onClick: () => { dismissContextMenu(); menuOpen = !menuOpen; update("os-taskbar"); } }, icon("grid", 18), span("Apps")),
-      when(() => menuOpen, nav(s.menu, { "aria-label": "Applications" },
-        div(s.launcherHeading, strong("Your workspace"), span("Find something to open")),
-        input(s.input, { type: "search", "aria-label": "Search apps", placeholder: "Search apps…", value: () => search, onMount: (el) => el.focus(), onInput: (e) => { search = e.currentTarget.value; update("os-taskbar"); }, onKeyDown: (e) => { if (e.key === "Enter") { const program = Object.values(PROGRAMS).find((p) => p.name.toLowerCase().includes(search.toLowerCase())); if (program) { open(program); menuOpen = false; update(); } } } }),
-        list(() => Object.values(PROGRAMS).filter((p) => p.name.toLowerCase().includes(search.toLowerCase())), (p) => button(s.item, { onClick: () => { menuOpen = false; open(p); update(); } }, icon(p.icon), p.name)),
-        when(() => !Object.values(PROGRAMS).some((p) => p.name.toLowerCase().includes(search.toLowerCase())), p(s.empty, "No matching apps")),
-      )),
-      div(s.tasks, list(() => windows, TaskButton)),
-      button(s.showDesktop, { title: "Show desktop", "aria-label": "Show desktop", onClick: () => { for (const win of windows) minimize(win); update(...windows.map((win) => winScopeId(win)), "os-taskbar"); } }, icon("minimize", 18)),
-      // The tray: programs put their own icons here with into("os-tray", ...).
-      div(s.tray, region({ id: "os-tray", type: "stack" }), Clock()),
+      nav(s.dock, { "aria-label": "Dock" },
+        ...Object.values(PROGRAMS).map(DockItem),
+        span(s.dockSeparator, { "aria-hidden": "true" }),
+        button(s.dockItem, { title: "Show apps", "aria-label": "Show apps", onClick: () => { dismissContextMenu(); overview(!menuOpen); } }, span(s.dockGrid, icon("grid", 20))),
+      ),
     ),
-    // The modal layer, over the desktop and the taskbar. The context menu
+    // The modal layer, over the desktop and the dock. The context menu
     // list runs inside its own wrapper, so its scope stays out of the windows.
     div(scope("os-context-menu"), ContextMenu()),
     region({ id: "os-modal", type: "stack" }),

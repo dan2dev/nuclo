@@ -41,7 +41,7 @@ export function open<S>(program: Program<S>): Win<S> {
     id: nextId++, program, title: program.name, x: 0, y: 0, w: Math.max(1, Math.min(w, desk.w - 16)), h: Math.max(1, Math.min(h, desk.h - 16)),
     z: ++topZ, minimized: false, maximized: false, confirming: false, closing: false, restore: null, state: program.init(),
   };
-  move(win, 104 + step, 16 + step); // right of the desktop icons
+  move(win, 40 + step, 24 + step);
   windows.push(win);
   return win;
 }

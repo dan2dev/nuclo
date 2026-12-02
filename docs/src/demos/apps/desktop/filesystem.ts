@@ -85,6 +85,20 @@ export function trashEntry(id: string) {
   if (!entry || !available(id)) throw new Error("That item is no longer available.");
   entry.trashed = true; persist();
 }
+/** Deletes everything in Trash for good, along with whatever is inside the folders there. */
+export function emptyTrash() {
+  const gone = (entry: Entry): boolean => entry.trashed || (entry.parent !== "root" && (!getEntry(entry.parent) || gone(getEntry(entry.parent)!)));
+  entries.splice(0, entries.length, ...entries.filter((entry) => !gone(entry)));
+  persist();
+}
+/** Starts the disk over with the starter files. */
+export function resetDisk() {
+  entries.splice(0, entries.length, ...seed());
+  persist();
+}
+export const sizeOf = (entry: Entry) => new TextEncoder().encode(entry.content).length;
+export const fmtCount = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
+export const fmtSize = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 export function restoreEntry(id: string) {
   const entry = getEntry(id);
   if (!entry?.trashed) throw new Error("That item is not in Trash.");
