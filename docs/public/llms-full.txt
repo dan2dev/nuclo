@@ -1,6 +1,6 @@
 # Nuclo documentation
 
-> Complete Nuclo v0.3.40 documentation as a single Markdown file, generated from https://nuclo.dev/en/docs. Nuclo is a lightweight, zero-dependency, type-safe DOM library for JavaScript and TypeScript: build UI with global tag builders, keep state in plain mutable variables, and call `update()` to sync the real DOM. No virtual DOM, no compiler, no proxies, no signals.
+> Complete Nuclo v0.3.41 documentation as a single Markdown file, generated from https://nuclo.dev/en/docs. Nuclo is a lightweight, zero-dependency, type-safe DOM library for JavaScript and TypeScript: build UI with global tag builders, keep state in plain mutable variables, and call `update()` to sync the real DOM. No virtual DOM, no compiler, no proxies, no signals.
 
 Index: https://nuclo.dev/llms.txt · Source: https://github.com/dan2dev/nuclo · npm: https://www.npmjs.com/package/nuclo
 
@@ -572,7 +572,7 @@ Runs one synchronous pass over every dynamic value on the page. With ids, it onl
 - **It runs everything.** Every dynamic value runs on every call, even when its data did not change. Only the DOM write is skipped. Keep dynamic values fast and free of side effects.
 - **Only nodes in the document.** If a node is not in the document when `update()` runs, Nuclo stops tracking it. It never updates again, even after you attach it. This applies to `list()` and `when()` too. Render into a container that is in the document.
 - **Static values never change.** Plain strings and attribute values are fixed when the element is built. To rebuild them, use [`forceUpdate()`](https://nuclo.dev/en/docs#api-force-update).
-- **Errors.** Text and attribute errors are caught, and the pass continues. If a `when()` condition throws, the error is logged and that `when()` stops updating. If a `list()` `items` or `renderItem` function throws, the error escapes `update()` and the remaining steps do not run.
+- **Errors.** Errors are caught and logged, and the pass continues. A `when()` or `list()` function that throws runs again on the next `update()`. If it threw while rendering a branch or a row, that block stays empty until then.
 - **Server.** `update()` does nothing on the server.
 
 ### scope()
@@ -2388,7 +2388,7 @@ Rows for items that are still in the list are kept, not rendered again. Use dyna
 
 #### Why does part of my UI stop updating?
 
-Usually its nodes were not in the document when `update()` ran. Nuclo stops tracking those nodes, even after you attach them, so render into a container that is in the document. Two other causes: a `when()` whose condition throws stops updating, and a text function that throws on its first run stays empty. See [`update()`](https://nuclo.dev/en/docs#api-update).
+Usually its nodes were not in the document when `update()` ran. Nuclo stops tracking those nodes, even after you attach them, so render into a container that is in the document. Two other causes: a `when()` whose condition keeps throwing does not change, and a text function that throws on its first run stays empty. See [`update()`](https://nuclo.dev/en/docs#api-update).
 
 #### When should I use `forceUpdate()`?
 
