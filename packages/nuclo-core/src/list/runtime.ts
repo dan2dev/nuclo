@@ -10,8 +10,8 @@
  *  3. key the remaining window by item identity (same-position rows pinned
  *     first, duplicate items matched FIFO), remove the rows whose item is gone,
  *  4. place the window anchored backwards from the row after it: survivors on
- *     the longest increasing subsequence of old positions never move, and runs
- *     of freshly built rows are batched into DocumentFragments.
+ *     the longest increasing subsequence of old positions never move, and
+ *     freshly built rows are inserted straight into the parent.
  */
 import { createMarkerPair, clearBetweenMarkers, safeRemoveChild, cleanupNodeTree } from "../shared/dom";
 import { isHydrating, isSerializing, claimMarkerPair, peekChild, setCursor, runFreshAtCursor } from "../hydration";
@@ -294,9 +294,13 @@ function longestIncreasingSubsequence(arr: number[]): number[] {
 }
 
 /**
- * Renders items in [startIndex, endIndexExclusive) and inserts their elements
- * before `anchor` as a single DocumentFragment. Appends the created records to
- * `targetRecords` in order.
+ * Renders items in [startIndex, endIndexExclusive) and inserts each element
+ * before `anchor`. Appends the created records to `targetRecords` in order.
+ *
+ * Rows go straight into the parent: staging them in a DocumentFragment costs
+ * an extra appendChild per row plus the fragment move, which measured ~10%
+ * of a 10k-row build in Chrome with no layout benefit (style and layout run
+ * once after the handler either way).
  */
 function buildAndInsert<TItem, TTagName extends ElementTagName>(
   runtime: ListRuntime<TItem, TTagName>,
@@ -307,7 +311,6 @@ function buildAndInsert<TItem, TTagName extends ElementTagName>(
   anchor: Node,
   targetRecords: ListItemRecord<TItem, TTagName>[],
 ) {
-  const fragment = document.createDocumentFragment();
   for (let i = startIndex; i < endIndexExclusive; i++) {
     const item = items[i];
     const element = renderItem(runtime, item, i);
@@ -320,9 +323,8 @@ function buildAndInsert<TItem, TTagName extends ElementTagName>(
       dynCreatedAt: dyn ? runtime.currentFlushEpoch : undefined,
     });
     runtime.lastRenderLeaves = null;
-    fragment.appendChild(element as unknown as Node);
+    parent.insertBefore(element as unknown as Node, anchor);
   }
-  if (fragment.firstChild) parent.insertBefore(fragment, anchor);
 }
 
 /**
@@ -416,8 +418,7 @@ function diffRows<TItem, TTagName extends ElementTagName>(
   const newEnd = newLen - suffix;
 
   // Every old row was trimmed → pure insertion (first render, append, prepend,
-  // middle insert). Build the new rows into one fragment before the row that
-  // follows the gap. (An empty new window is a no-op here.)
+  // middle insert). Build the new rows before the row that follows the gap. (An empty new window is a no-op here.)
   if (oldStart === oldEnd) {
     const anchor: Node = oldEnd < oldLen ? (oldRecords[oldEnd].element as unknown as Node) : endMarker;
     if (oldEnd === oldLen) {
@@ -497,7 +498,7 @@ function diffRows<TItem, TTagName extends ElementTagName>(
   }
 
   // Nothing survives anywhere → full replace: bulk-detach all old rows and
-  // build every new row into a single fragment.
+  // build every new row.
   if (reusedCount === 0 && oldStart === 0 && oldEnd === oldLen) {
     if (!bulkClearRecords(runtime, oldRecords, parent, startMarker, endMarker)) {
       for (let i = 0; i < oldLen; i++) removeRow(runtime, oldRecords[i]);
@@ -542,20 +543,17 @@ function diffRows<TItem, TTagName extends ElementTagName>(
     for (let k = 0; k < lis.length; k++) stable[survivorPositions[lis[k]]] = 1;
   }
 
-  // Place the window anchored backwards from the first row after it. Runs of
-  // freshly created rows are batched into a fragment; survivors on the LIS are
-  // left untouched.
+  // Place the window anchored backwards from the first row after it. Fresh
+  // rows are inserted directly; survivors on the LIS are left untouched.
   const windowRecords = new Array<ListItemRecord<TItem, TTagName> | null>(newWinLen);
   let nullCount = 0;
   let anchor: Node = oldEnd < oldLen ? (oldRecords[oldEnd].element as unknown as Node) : endMarker;
-  let fragment: DocumentFragment | null = null;
 
   for (let j = newWinLen - 1; j >= 0; j--) {
     const src = sources[j];
 
     if (src === -1) {
-      // Fresh row. Prefer batching consecutive new rows into a fragment (one
-      // DOM insert); prepending keeps ascending order.
+      // Fresh row: lands before the anchor and becomes the new anchor.
       const item = items[newStart + j];
       const element = renderItem(runtime, item, newStart + j);
       if (!element) {
@@ -571,22 +569,14 @@ function diffRows<TItem, TTagName extends ElementTagName>(
         dynCreatedAt: dyn ? runtime.currentFlushEpoch : undefined,
       };
       runtime.lastRenderLeaves = null;
-      fragment ??= document.createDocumentFragment();
-      fragment.insertBefore(element as unknown as Node, fragment.firstChild);
+      parent.insertBefore(element as unknown as Node, anchor);
+      anchor = element as unknown as Node;
       continue;
     }
 
-    // Survivor: flush any pending fresh rows (they belong after it), moving
-    // the anchor to the first flushed node so this row lands before them.
     const record = oldRecords[src];
     windowRecords[j] = record;
     const node = record.element as unknown as Node;
-    if (fragment && fragment.firstChild) {
-      const firstFlushed = fragment.firstChild;
-      parent.insertBefore(fragment, anchor);
-      anchor = firstFlushed;
-      fragment = null;
-    }
     // Pinned-only mode: a survivor is pinned iff it kept its index (a bucket
     // match can never land on its own old index — the pin pass took those).
     if (stable ? !stable[j] : !(pinnedOnly && src === newStart + j)) {
@@ -594,7 +584,6 @@ function diffRows<TItem, TTagName extends ElementTagName>(
     }
     anchor = node;
   }
-  if (fragment && fragment.firstChild) parent.insertBefore(fragment, anchor);
 
   // Stitch the untouched prefix and suffix around the window's records.
   const merged = new Array<ListItemRecord<TItem, TTagName>>(

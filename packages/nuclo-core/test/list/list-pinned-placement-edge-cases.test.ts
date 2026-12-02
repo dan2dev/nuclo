@@ -43,12 +43,12 @@ afterEach(() => {
 const makeItems = (n: number, from = 0): Item[] => Array.from({ length: n }, (_, i) => ({ id: from + i }));
 const idsOf = (parent: Element) => Array.from(parent.children, (el) => Number(el.textContent));
 
-/** Counts insertBefore calls on `parent`, split into row moves and fragment inserts. */
-function trackInsertions(parent: Node, run: () => void): { moves: number; fragments: number } {
+/** Counts insertBefore calls on `parent`, split into moves of attached rows and inserts of fresh ones. */
+function trackInsertions(parent: Node, run: () => void): { moves: number; fresh: number } {
   const original = parent.insertBefore;
-  const counts = { moves: 0, fragments: 0 };
+  const counts = { moves: 0, fresh: 0 };
   parent.insertBefore = function <T extends Node>(this: Node, node: T, ref: Node | null): T {
-    if (node.nodeType === 11) counts.fragments++;
+    if (node.parentNode === null) counts.fresh++;
     else counts.moves++;
     return original.call(this, node, ref) as T;
   };
@@ -170,10 +170,10 @@ describe("pinned-only placement — window shapes", () => {
     next[10] = { id: 5010 };
     next[90] = { id: 5090 };
     items = next; // window [10, 91): 79 pinned, 0 unpinned survivors
-    const { moves, fragments } = trackInsertions(container, () => sync(runtime));
+    const { moves, fresh } = trackInsertions(container, () => sync(runtime));
 
     expect(moves).toBe(0);
-    expect(fragments).toBe(2);
+    expect(fresh).toBe(2);
     expect(idsOf(container)).toEqual(items.map((i) => i.id));
     const after = Array.from(container.children);
     for (let i = 0; i < 100; i++) {

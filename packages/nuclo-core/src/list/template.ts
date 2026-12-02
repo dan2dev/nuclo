@@ -115,6 +115,12 @@ export interface TemplateNode {
    * what to release — and cleanup nulls them.
    */
   eventProps: string[] | null;
+  /**
+   * Index of the last slot that produces a child node (text or element), -1
+   * when there is none. The patch pass stops reading sibling pointers there:
+   * each firstChild/nextSibling is a DOM getter call, paid once per row.
+   */
+  lastNode: number;
   /** Slots a row's RowLeaves array needs (LEAF_STRIDE per dynamic leaf, subtree included). */
   leafCount: number;
   /**
@@ -277,8 +283,10 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
   let events = false;
   let subtreeEvents = false;
   let leafCount = 0;
+  let lastNode = -1;
   for (let i = 0; i < slots.length; i++) {
     const s = slots[i];
+    if (s.kind === SLOT_TEXT || s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CHILD) lastNode = i;
     if (s.kind === SLOT_EVENT) events = true;
     else if (s.kind === SLOT_REACTIVE_TEXT) leafCount += LEAF_STRIDE;
     else if (s.kind === SLOT_CHILD) {
@@ -292,7 +300,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     }
   }
   // `tracked` starts conservative; prepareSkeleton() narrows it.
-  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, leafCount };
+  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount };
 }
 
 /**
@@ -308,9 +316,9 @@ export function cleanupTemplateRow(tmpl: TemplateNode, el: Element) {
   const props = tmpl.eventProps;
   if (props !== null) {
     const target = el as unknown as Record<string, unknown>;
-    // A clone's handler is whatever the row set; nothing else of nuclo's
-    // writes these properties on a template row.
-    for (let i = 0; i < props.length; i++) if (typeof target[props[i]] === "function") target[props[i]] = null;
+    // Every template row sets these (a non-function value fails the patch),
+    // so there is nothing to probe first: one setter call per handler.
+    for (let i = 0; i < props.length; i++) target[props[i]] = null;
   }
   if (tmpl.tracked) removeAllListeners(el as HTMLElement);
   const slots = tmpl.slots;
@@ -399,7 +407,8 @@ export function instantiateTemplate(
 ) {
   const slots = tmpl.slots;
   if (mods.length !== slots.length) return false;
-  let child: Node | null = el.firstChild;
+  const lastNode = tmpl.lastNode;
+  let child: Node | null = lastNode < 0 ? null : el.firstChild;
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
@@ -472,7 +481,7 @@ export function instantiateTemplate(
         if (mod == null || typeof mod === "object" || typeof mod === "function") return false;
         if (!child) return false;
         (child as Text).nodeValue = String(mod);
-        child = child.nextSibling;
+        if (i < lastNode) child = child.nextSibling;
         break;
       }
 
@@ -491,7 +500,7 @@ export function instantiateTemplate(
         const textNode = child as Text;
         textNode.nodeValue = s;
         putLeaf(leaves, LEAF_TEXT, textNode, mod, s);
-        child = textNode.nextSibling;
+        if (i < lastNode) child = textNode.nextSibling;
         break;
       }
 
@@ -501,7 +510,7 @@ export function instantiateTemplate(
         if (getFactoryTag(mod) !== slot.child!.tag) return false;
         if (!child) return false;
         if (!instantiateTemplate(slot.child!, childMods, child as Element, leaves)) return false;
-        child = child.nextSibling;
+        if (i < lastNode) child = child.nextSibling;
         break;
       }
 

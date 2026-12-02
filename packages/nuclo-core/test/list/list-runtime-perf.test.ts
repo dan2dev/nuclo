@@ -173,7 +173,7 @@ describe("list runtime performance paths", () => {
     expect(runtime.records.length).toBe(0);
   });
 
-  it("replaces all rows with fresh nodes using O(rows) clear + one fragment insert", () => {
+  it("replaces all rows with fresh nodes using O(rows) clear + one insert per row", () => {
     let items = makeItems(100);
     const runtime = createListRuntime(() => items, renderRow, container as any, 0);
     const original = new Set(container.querySelectorAll("[data-id]"));
@@ -192,10 +192,10 @@ describe("list runtime performance paths", () => {
     const replaced = Array.from(container.querySelectorAll("[data-id]"));
     for (const node of replaced) expect(original.has(node)).toBe(false);
     // Whole-parent list → one textContent clear (no per-row removeChild,
-    // never the quadratic Range path) + a single batched fragment insertion.
+    // never the quadratic Range path) + one direct insertion per new row.
     expect(removeSpy).not.toHaveBeenCalled();
     expect(rangeSpy).not.toHaveBeenCalled();
-    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledTimes(100);
   });
 
   it("clears and replaces NESTED rows with the same O(rows) fast path", () => {
@@ -226,10 +226,10 @@ describe("list runtime performance paths", () => {
     }
     // Whole-parent list → single textContent clear regardless of how deep
     // each row's subtree is (no per-descendant work, no Range walk), and the
-    // 100 new nested rows go in as a single fragment.
+    // 100 new nested rows go in with one insertion each.
     expect(removeSpy).not.toHaveBeenCalled();
     expect(rangeSpy).not.toHaveBeenCalled();
-    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledTimes(100);
 
     // --- now clear the (nested) rows entirely ---
     removeSpy.mockClear();
@@ -257,10 +257,10 @@ describe("list runtime performance paths", () => {
 
     expect(container.querySelectorAll("[data-id]").length).toBe(200);
     expect(ids().slice(0, 100)).toEqual(before.map((el) => (el as HTMLElement).dataset.id!));
-    // Existing nodes are reused (same instances), tail batched into one insert.
+    // Existing nodes are reused (same instances); only the 100 new rows are inserted.
     const after = Array.from(container.querySelectorAll("[data-id]")).slice(0, 100);
     expect(after).toEqual(before);
-    expect(insertSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledTimes(100);
     expect(removeSpy).not.toHaveBeenCalled();
   });
 
