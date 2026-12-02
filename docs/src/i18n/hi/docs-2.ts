@@ -991,7 +991,7 @@ async function loadData() {
       <p>जो items अब भी list में हैं, उनकी rows रखी जाती हैं, दोबारा render नहीं होतीं। जो fields बदलते हैं, उनके लिए <code>() =&gt; todo.text</code> जैसी dynamic values use करें। <a href="#api-list"><code>list()</code></a> देखें।</p>
 
       <h3>मेरे UI का कुछ हिस्सा update होना क्यों बंद हो जाता है?</h3>
-      <p>आमतौर पर इसकी वजह यह होती है कि <code>update()</code> चलते समय उसके nodes document में नहीं थे। Nuclo उन nodes को track करना छोड़ देता है, चाहे आप बाद में उन्हें attach कर लें, इसलिए ऐसे container में render करें जो document में मौजूद हो। दो और कारण: जिस <code>when()</code> की condition throw करे वह update होना बंद कर देता है, और जो text function अपने पहले run में throw करे वह खाली रहता है। <a href="#api-update"><code>update()</code></a> देखें।</p>
+      <p>आमतौर पर इसकी वजह यह होती है कि <code>update()</code> चलते समय उसके nodes document में नहीं थे। Nuclo उन nodes को track करना छोड़ देता है, चाहे आप बाद में उन्हें attach कर लें, इसलिए ऐसे container में render करें जो document में मौजूद हो। दो और कारण: जिस <code>when()</code> की condition throw करती रहे वह नहीं बदलता, और जो text function अपने पहले run में throw करे वह खाली रहता है। <a href="#api-update"><code>update()</code></a> देखें।</p>
 
       <h3><code>forceUpdate()</code> कब use करना चाहिए?</h3>
       <p>सिर्फ static values में कभी-कभार होने वाले बदलाव के लिए, जैसे language बदलना। बाकी हर चीज़ के लिए <code>update()</code> use करें। <a href="#api-force-update"><code>forceUpdate()</code></a> देखें।</p>

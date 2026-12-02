@@ -991,7 +991,7 @@ async function loadData() {
       <p>Le righe degli elementi ancora presenti nella lista vengono mantenute, non rifatte da zero. Per i campi che cambiano usa valori dinamici come <code>() =&gt; todo.text</code>. Vedi <a href="#api-list"><code>list()</code></a>.</p>
 
       <h3>Perché una parte della mia UI smette di aggiornarsi?</h3>
-      <p>Di solito i suoi nodi non erano nel documento quando è girato <code>update()</code>. Nuclo smette di tracciare quei nodi anche dopo che li hai collegati, quindi fai il render in un container che sia già nel documento. Altre due cause: un <code>when()</code> la cui condizione lancia un'eccezione smette di aggiornarsi, e una funzione di testo che lancia un'eccezione alla prima esecuzione resta vuota. Vedi <a href="#api-update"><code>update()</code></a>.</p>
+      <p>Di solito i suoi nodi non erano nel documento quando è girato <code>update()</code>. Nuclo smette di tracciare quei nodi anche dopo che li hai collegati, quindi fai il render in un container che sia già nel documento. Altre due cause: un <code>when()</code> la cui condizione continua a lanciare un'eccezione non cambia, e una funzione di testo che lancia un'eccezione alla prima esecuzione resta vuota. Vedi <a href="#api-update"><code>update()</code></a>.</p>
 
       <h3>Quando dovrei usare <code>forceUpdate()</code>?</h3>
       <p>Solo per cambiamenti rari ai valori statici, come il cambio di lingua. Per tutto il resto c'è <code>update()</code>. Vedi <a href="#api-force-update"><code>forceUpdate()</code></a>.</p>

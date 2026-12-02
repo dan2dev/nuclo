@@ -991,7 +991,7 @@ async function loadData() {
       <p>아직 목록에 남아 있는 항목의 행은 다시 렌더링하지 않고 그대로 유지합니다. 값이 바뀌는 필드에는 <code>() =&gt; todo.text</code> 같은 동적 값을 쓰세요. <a href="#api-list"><code>list()</code></a>를 참고하세요.</p>
 
       <h3>UI 일부가 갑자기 업데이트되지 않는 이유가 뭔가요?</h3>
-      <p>대개 <code>update()</code>가 실행될 때 그 노드가 문서에 없었기 때문입니다. Nuclo는 그런 노드의 추적을 멈추고, 나중에 문서에 붙여도 다시 추적하지 않습니다. 그러니 문서에 붙어 있는 컨테이너에 렌더링하세요. 다른 원인도 둘 있습니다. 조건에서 예외가 발생한 <code>when()</code>은 업데이트가 멈추고, 첫 실행에서 예외를 던진 텍스트 함수는 계속 빈 채로 남습니다. <a href="#api-update"><code>update()</code></a>를 참고하세요.</p>
+      <p>대개 <code>update()</code>가 실행될 때 그 노드가 문서에 없었기 때문입니다. Nuclo는 그런 노드의 추적을 멈추고, 나중에 문서에 붙여도 다시 추적하지 않습니다. 그러니 문서에 붙어 있는 컨테이너에 렌더링하세요. 다른 원인도 둘 있습니다. 조건에서 예외가 계속 발생하는 <code>when()</code>은 바뀌지 않고, 첫 실행에서 예외를 던진 텍스트 함수는 계속 빈 채로 남습니다. <a href="#api-update"><code>update()</code></a>를 참고하세요.</p>
 
       <h3>언제 <code>forceUpdate()</code>를 써야 하나요?</h3>
       <p>언어 전환처럼 정적 값이 드물게 바뀔 때만 쓰세요. 그 밖의 경우에는 모두 <code>update()</code>를 쓰면 됩니다. <a href="#api-force-update"><code>forceUpdate()</code></a>를 참고하세요.</p>

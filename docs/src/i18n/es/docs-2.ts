@@ -991,7 +991,7 @@ async function loadData() {
       <p>Las filas de los elementos que siguen en la lista se conservan; no se vuelven a renderizar. Para los campos que cambian, usa valores dinámicos como <code>() =&gt; todo.text</code>. Ver <a href="#api-list"><code>list()</code></a>.</p>
 
       <h3>¿Por qué una parte de mi interfaz deja de actualizarse?</h3>
-      <p>Lo más probable es que sus nodos no estuvieran en el documento cuando corrió <code>update()</code>. Nuclo deja de rastrearlos, aunque los agregues después, así que renderiza dentro de un contenedor que ya esté en el documento. Hay otras dos causas: un <code>when()</code> cuya condición lanza un error deja de actualizarse, y una función de texto que lanza un error en su primera ejecución se queda vacía. Ver <a href="#api-update"><code>update()</code></a>.</p>
+      <p>Lo más probable es que sus nodos no estuvieran en el documento cuando corrió <code>update()</code>. Nuclo deja de rastrearlos, aunque los agregues después, así que renderiza dentro de un contenedor que ya esté en el documento. Hay otras dos causas: un <code>when()</code> cuya condición sigue lanzando un error no cambia, y una función de texto que lanza un error en su primera ejecución se queda vacía. Ver <a href="#api-update"><code>update()</code></a>.</p>
 
       <h3>¿Cuándo debo usar <code>forceUpdate()</code>?</h3>
       <p>Solo para cambios poco frecuentes en valores estáticos, como cambiar el idioma. Para todo lo demás, usa <code>update()</code>. Ver <a href="#api-force-update"><code>forceUpdate()</code></a>.</p>

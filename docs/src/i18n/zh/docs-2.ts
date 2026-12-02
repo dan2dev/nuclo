@@ -991,7 +991,7 @@ async function loadData() {
       <p>仍在列表里的项，它的行会被保留，而不是重新渲染。会变的字段请用动态值，比如 <code>() =&gt; todo.text</code>。见 <a href="#api-list"><code>list()</code></a>。</p>
 
       <h3>UI 的一部分为什么不再更新了？</h3>
-      <p>多半是因为 <code>update()</code> 运行时，这些节点不在 document 里。Nuclo 一旦停止跟踪它们，之后即使再挂回去也不会恢复，所以请渲染到一个已经位于 document 中的容器里。还有另外两个原因：条件抛出异常的 <code>when()</code> 会停止更新；第一次运行就抛出异常的文本函数，内容会一直为空。见 <a href="#api-update"><code>update()</code></a>。</p>
+      <p>多半是因为 <code>update()</code> 运行时，这些节点不在 document 里。Nuclo 一旦停止跟踪它们，之后即使再挂回去也不会恢复，所以请渲染到一个已经位于 document 中的容器里。还有另外两个原因：条件一直抛出异常的 <code>when()</code> 不会变化；第一次运行就抛出异常的文本函数，内容会一直为空。见 <a href="#api-update"><code>update()</code></a>。</p>
 
       <h3>什么时候该用 <code>forceUpdate()</code>？</h3>
       <p>只有静态值偶尔需要变化时才用，比如切换语言。其他情况一律用 <code>update()</code>。见 <a href="#api-force-update"><code>forceUpdate()</code></a>。</p>

@@ -482,7 +482,7 @@ const Profile = () =>
         <li><strong>毎回すべて実行されます。</strong>データが変わっていなくても、呼ぶたびに全部の動的な値が走ります。省略されるのは DOM への書き込みだけ。動的な値は、軽く、副作用なしに保ってください。</li>
         <li><strong>対象はドキュメント内のノードだけ。</strong><code>update()</code> の時点でドキュメントに繋がっていないノードは、Nuclo が追跡をやめます。あとから追加しても、二度と更新されません。<code>list()</code> や <code>when()</code> も同様です。レンダリング先は、ドキュメント内にあるコンテナーにしてください。</li>
         <li><strong>静的な値は変わりません。</strong>ただの文字列や属性値は、要素を作った時点で確定します。作り直したいときは、<a href="#api-force-update"><code>forceUpdate()</code></a> を使います。</li>
-        <li><strong>エラー。</strong>テキストと属性のエラーはキャッチされ、更新は続行します。<code>when()</code> の条件が例外を投げた場合は、ログに出力されたうえで、その <code>when()</code> の更新が止まります。<code>list()</code> の <code>items</code> や <code>renderItem</code> が例外を投げると、エラーは <code>update()</code> の外まで伝播し、残りのステップは実行されません。</li>
+        <li><strong>エラー。</strong>エラーはキャッチされてログに出力され、更新は続行します。例外を投げた <code>when()</code> や <code>list()</code> の関数は、次の <code>update()</code> でもう一度実行されます。ブランチや行のレンダリング中に例外が出た場合、そのブロックはそれまで空のままになります。</li>
         <li><strong>サーバー。</strong><code>update()</code> はサーバー上では何もしません。</li>
       </ul>
     `,

@@ -482,7 +482,7 @@ const Profile = () =>
         <li><strong>Ele executa tudo.</strong> Todo valor dinâmico roda a cada chamada, mesmo que os dados não tenham mudado. O que se evita é só a escrita no DOM. Por isso, mantenha os valores dinâmicos rápidos e sem side effects.</li>
         <li><strong>Só nós que estão no documento.</strong> Se um nó está fora do documento quando o <code>update()</code> roda, o Nuclo para de acompanhá-lo, e ele nunca mais é atualizado, nem depois de anexado. Vale também para <code>list()</code> e <code>when()</code>. Renderize em um container que já esteja no documento.</li>
         <li><strong>Valores estáticos nunca mudam.</strong> Strings simples e valores de atributos são fixados na construção do elemento. Para reconstruí-los, use <a href="#api-force-update"><code>forceUpdate()</code></a>.</li>
-        <li><strong>Erros.</strong> Erros em texto e atributos são capturados e a passada continua. Se a condição de um <code>when()</code> lança erro, ele é registrado e aquele <code>when()</code> para de atualizar. Se a função <code>items</code> ou <code>renderItem</code> de um <code>list()</code> lança erro, ele escapa do <code>update()</code> e os passos restantes não rodam.</li>
+        <li><strong>Erros.</strong> Erros são capturados e registrados, e a passada continua. Uma função de <code>when()</code> ou <code>list()</code> que lança erro roda de novo no próximo <code>update()</code>. Se o erro veio ao renderizar um ramo ou uma linha, aquele bloco fica vazio até lá.</li>
         <li><strong>Servidor.</strong> No servidor, o <code>update()</code> não faz nada.</li>
       </ul>
     `,

@@ -158,16 +158,22 @@ function updateWhenSet(set: Set<WeakRef<Comment>>) {
     }
 
     const mark = mountQueueMark();
+    const previous = runtime.activeIndex;
     try {
       renderWhenContent(runtime);
     } catch (error) {
-      // Clean up runtimes that throw errors
-      logError("when() branch threw during update; unregistering this conditional", error);
-      whenRuntimeByMarker.delete(startMarker);
-      set.delete(ref);
-      activeWhenRuntimes.delete(ref);
-      // Content built but never inserted must not mount on the next flush.
+      // Same policy as a throwing text/attribute resolver: log, keep the pass
+      // going and try again on the next update().
+      logError("when() threw during update; it is retried on the next update()", error);
+      // A condition that threw changed nothing: the rendered branch stays. A
+      // branch that threw mid-render left partial content behind: drop it and
+      // forget the branch, so the next update() renders it from scratch.
+      // Nothing the failed render built may mount on the next flush.
       cancelMountsSince(mark);
+      if (runtime.activeIndex !== previous) {
+        clearBetweenMarkers(startMarker, runtime.endMarker);
+        runtime.activeIndex = null;
+      }
     }
   }
 }

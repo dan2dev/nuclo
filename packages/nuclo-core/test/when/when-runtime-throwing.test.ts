@@ -4,7 +4,7 @@
  * Targets uncovered lines in src/when/runtime.ts:
  *
  *  updateWhenRuntimes: a branch condition throws during update → the
- *  runtime is cleaned up and removed from the active set.
+ *  error is logged and the runtime stays registered, retried on the next update.
  *
  * Also provides broader combinatorial coverage of evaluateActiveCondition,
  * renderWhenContent, and updateWhenRuntimes edge cases.
@@ -123,27 +123,46 @@ describe('renderWhenContent – condition evaluation', () => {
 
 // ── Unit: updateWhenRuntimes – runtime.update() throws (lines 127-128) ────────
 describe('updateWhenRuntimes – throwing update (lines 127-128)', () => {
-  it('removes the runtime from tracking when update() throws', () => {
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('keeps the runtime registered and retries it on the next update', () => {
     let throwOnUpdate = true;
+    let calls = 0;
     const runtime = makeRuntime([], [], () => {
+      calls++;
       if (throwOnUpdate) throw new Error('simulated runtime error');
     });
 
     registerWhenRuntime(runtime);
 
-    // First update: throws → runtime should be removed from active set
     expect(() => updateWhenRuntimes()).not.toThrow();
+    expect(calls).toBe(1);
 
-    // Subsequent update should not call the throwing runtime (it was removed)
     throwOnUpdate = false;
     expect(() => updateWhenRuntimes()).not.toThrow();
+    expect(calls).toBe(2);
 
-    consoleSpy.mockRestore();
     (runtime.host as unknown as HTMLElement).remove();
   });
 
-  it('logs the error before unregistering the runtime', () => {
+  it('a throwing condition leaves the rendered branch in place', () => {
+    let fail = false;
+    const runtime = makeRuntime([{
+      condition: () => { if (fail) throw new Error('boom'); return true; },
+      content: ['kept'],
+    }]);
+    registerWhenRuntime(runtime);
+    updateWhenRuntimes();
+    const host = runtime.host as unknown as HTMLElement;
+    expect(host.textContent).toBe('kept');
+
+    fail = true;
+    updateWhenRuntimes();
+    expect(host.textContent).toBe('kept');
+    expect(runtime.activeIndex).toBe(0);
+
+    host.remove();
+  });
+
+  it('logs the error', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const failure = new Error('boom');
     const runtime = makeRuntime([], [], () => {
@@ -154,7 +173,7 @@ describe('updateWhenRuntimes – throwing update (lines 127-128)', () => {
     updateWhenRuntimes();
 
     expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('when() branch threw during update'),
+      expect.stringContaining('when() threw during update'),
       failure,
     );
 

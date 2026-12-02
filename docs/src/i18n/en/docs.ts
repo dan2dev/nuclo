@@ -516,7 +516,7 @@ const Profile = () =>
         <li><strong>It runs everything.</strong> Every dynamic value runs on every call, even when its data did not change. Only the DOM write is skipped. Keep dynamic values fast and free of side effects.</li>
         <li><strong>Only nodes in the document.</strong> If a node is not in the document when <code>update()</code> runs, Nuclo stops tracking it. It never updates again, even after you attach it. This applies to <code>list()</code> and <code>when()</code> too. Render into a container that is in the document.</li>
         <li><strong>Static values never change.</strong> Plain strings and attribute values are fixed when the element is built. To rebuild them, use <a href="#api-force-update"><code>forceUpdate()</code></a>.</li>
-        <li><strong>Errors.</strong> Text and attribute errors are caught, and the pass continues. If a <code>when()</code> condition throws, the error is logged and that <code>when()</code> stops updating. If a <code>list()</code> <code>items</code> or <code>renderItem</code> function throws, the error escapes <code>update()</code> and the remaining steps do not run.</li>
+        <li><strong>Errors.</strong> Errors are caught and logged, and the pass continues. A <code>when()</code> or <code>list()</code> function that throws runs again on the next <code>update()</code>. If it threw while rendering a branch or a row, that block stays empty until then.</li>
         <li><strong>Server.</strong> <code>update()</code> does nothing on the server.</li>
       </ul>
     `,
@@ -2099,7 +2099,7 @@ async function loadData() {
       <p>Rows for items that are still in the list are kept, not rendered again. Use dynamic values such as <code>() =&gt; todo.text</code> for fields that change. See <a href="#api-list"><code>list()</code></a>.</p>
 
       <h3>Why does part of my UI stop updating?</h3>
-      <p>Usually its nodes were not in the document when <code>update()</code> ran. Nuclo stops tracking those nodes, even after you attach them, so render into a container that is in the document. Two other causes: a <code>when()</code> whose condition throws stops updating, and a text function that throws on its first run stays empty. See <a href="#api-update"><code>update()</code></a>.</p>
+      <p>Usually its nodes were not in the document when <code>update()</code> ran. Nuclo stops tracking those nodes, even after you attach them, so render into a container that is in the document. Two other causes: a <code>when()</code> whose condition keeps throwing does not change, and a text function that throws on its first run stays empty. See <a href="#api-update"><code>update()</code></a>.</p>
 
       <h3>When should I use <code>forceUpdate()</code>?</h3>
       <p>Only for rare changes to static values, such as switching the language. For everything else, use <code>update()</code>. See <a href="#api-force-update"><code>forceUpdate()</code></a>.</p>

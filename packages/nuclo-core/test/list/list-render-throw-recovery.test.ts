@@ -1,6 +1,6 @@
 /// <reference path="../../types/index.d.ts" />
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render } from "../../src/render";
 import { update } from "../../src/update/update";
 import "../../src";
@@ -8,8 +8,9 @@ import "../../src";
 /**
  * A row render function that throws during update() aborts the diff half way:
  * rows may already be removed, moved, or recorded without being inserted. The
- * error still propagates out of update(), but the list must not be left in a
- * state the next update() diffs against as if it were real.
+ * error is logged and update() carries on with the rest of the page; the list
+ * must not be left in a state the next update() diffs against as if it were
+ * real.
  */
 describe("list() — recovery after a row render throws during update()", () => {
   let container: HTMLDivElement;
@@ -39,11 +40,44 @@ describe("list() — recovery after a row render throws during update()", () => 
     return ctl;
   }
 
+  it("logs the throw and still updates the rest of the page in the same pass", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const state = { items: [{ id: 1 }] as Row[], failOn: -1, n: 0, show: false };
+    render(
+      div(
+        list(() => state.items, (it) => {
+          if (it.id === state.failOn) throw new Error("boom");
+          return p(String(it.id));
+        }),
+        list(() => state.items, (it) => i(String(it.id))),
+        when(() => state.show, b("shown")),
+        span(() => `n=${state.n}`),
+      ),
+      container,
+    );
+    errors.mockClear();
+
+    state.items = [...state.items, { id: 2 }];
+    state.failOn = 2;
+    state.n = 1;
+    state.show = true;
+    expect(() => update()).not.toThrow();
+
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("list() threw during update"), expect.any(Error));
+    expect(Array.from(container.querySelectorAll("i")).map((el) => el.textContent)).toEqual(["1", "2"]);
+    expect(container.querySelector("b")).not.toBeNull();
+    expect(container.querySelector("span")!.textContent).toBe("n=1");
+
+    state.failOn = -1;
+    update();
+    expect(texts()).toEqual(["1", "2"]);
+  });
+
   it("append: rows built before the throw are not lost on the next update()", () => {
     const ctl = setup([{ id: 1 }]);
     ctl.items = [...ctl.items, { id: 2 }, { id: 3 }, { id: 4 }];
     ctl.failOn = 3;
-    expect(() => update()).toThrow("boom 3");
+    update();
 
     ctl.failOn = -1;
     update();
@@ -55,7 +89,7 @@ describe("list() — recovery after a row render throws during update()", () => 
     const [two, three, four] = [{ id: 2 }, { id: 3 }, { id: 4 }];
     ctl.items = [ctl.items[0]!, two, three, four];
     ctl.failOn = 3;
-    expect(() => update()).toThrow();
+    update();
 
     ctl.items = [ctl.items[0]!, two, four];
     update();
@@ -67,7 +101,7 @@ describe("list() — recovery after a row render throws during update()", () => 
     const ctl = setup([a, b, c]);
     ctl.items = [c, d, a]; // b removed, d inserted (throws), a and c reordered
     ctl.failOn = 4;
-    expect(() => update()).toThrow();
+    update();
 
     ctl.items = [a, b, c];
     ctl.failOn = -1;
@@ -80,7 +114,7 @@ describe("list() — recovery after a row render throws during update()", () => 
     const ctl = setup([a, b, c, d]);
     ctl.items = [d, e, b, a]; // c removed, e inserted (throws), the rest shuffled
     ctl.failOn = 5;
-    expect(() => update()).toThrow();
+    update();
 
     ctl.failOn = -1;
     update();
@@ -92,14 +126,14 @@ describe("list() — recovery after a row render throws during update()", () => 
     const ctl = setup([a, c]);
     ctl.items = [a, b, c];
     ctl.failOn = 2;
-    expect(() => update()).toThrow();
+    update();
     ctl.failOn = -1;
     update();
     expect(texts()).toEqual(["1", "2", "3"]);
 
     ctl.items = [d, { id: 5 }];
     ctl.failOn = 5;
-    expect(() => update()).toThrow();
+    update();
     ctl.failOn = -1;
     update();
     expect(texts()).toEqual(["4", "5"]);
@@ -110,7 +144,7 @@ describe("list() — recovery after a row render throws during update()", () => 
     for (let round = 0; round < 5; round++) {
       ctl.items = [...ctl.items, { id: 100 + round }, { id: 200 + round }];
       ctl.failOn = 200 + round;
-      expect(() => update()).toThrow();
+      update();
       ctl.failOn = -1;
       update();
       expect(texts()).toEqual(ctl.items.map((it) => String(it.id)));
@@ -135,7 +169,7 @@ describe("list() — recovery after a row render throws during update()", () => 
 
     state.items = [...state.items, { id: 3 }];
     state.failOn = 3;
-    expect(() => update()).toThrow();
+    update();
     state.failOn = -1;
     update();
     update();
@@ -162,7 +196,7 @@ describe("list() — recovery after a row render throws during update()", () => 
     const before = Array.from(container.querySelectorAll("p"));
 
     state.fail = true;
-    expect(() => update()).toThrow("provider");
+    update();
     expect(Array.from(container.querySelectorAll("p"))).toEqual(before);
 
     state.fail = false;

@@ -991,7 +991,7 @@ async function loadData() {
       <p>Zeilen zu Einträgen, die noch in der Liste sind, bleiben bestehen und werden nicht neu gerendert. Für Felder, die sich ändern, brauchst du dynamische Werte wie <code>() =&gt; todo.text</code>. Siehe <a href="#api-list"><code>list()</code></a>.</p>
 
       <h3>Warum aktualisiert sich ein Teil meiner UI nicht mehr?</h3>
-      <p>Meistens hing er beim <code>update()</code> nicht im Dokument. Nuclo hört dann auf, diese Knoten zu verfolgen, selbst wenn du sie später anhängst. Rendere deshalb in einen Container, der schon im Dokument steckt. Zwei weitere Ursachen: Ein <code>when()</code>, dessen Bedingung wirft, aktualisiert sich nicht mehr, und eine Textfunktion, die gleich beim ersten Durchlauf wirft, bleibt leer. Siehe <a href="#api-update"><code>update()</code></a>.</p>
+      <p>Meistens hing er beim <code>update()</code> nicht im Dokument. Nuclo hört dann auf, diese Knoten zu verfolgen, selbst wenn du sie später anhängst. Rendere deshalb in einen Container, der schon im Dokument steckt. Zwei weitere Ursachen: Ein <code>when()</code>, dessen Bedingung immer wieder wirft, ändert sich nicht, und eine Textfunktion, die gleich beim ersten Durchlauf wirft, bleibt leer. Siehe <a href="#api-update"><code>update()</code></a>.</p>
 
       <h3>Wann brauche ich <code>forceUpdate()</code>?</h3>
       <p>Nur für seltene Änderungen an statischen Werten, etwa bei einem Sprachwechsel. Für alles andere ist <code>update()</code> das Richtige. Siehe <a href="#api-force-update"><code>forceUpdate()</code></a>.</p>

@@ -482,7 +482,7 @@ const Profile = () =>
         <li><strong>它是“全量重跑”。</strong>每次调用，所有动态值都会执行，哪怕它依赖的数据没变，被跳过的只是 DOM 写入。所以动态值要写得快，也不要带副作用。</li>
         <li><strong>只认文档里的节点。</strong><code>update()</code> 执行时，如果某个节点不在文档中，Nuclo 就不再追踪它，之后即使挂回去也不会再更新，<code>list()</code> 和 <code>when()</code> 同理。所以请渲染到文档内的容器里。</li>
         <li><strong>静态值不会变。</strong>普通字符串和属性值在元素构建那一刻就定下来了。想让它们重新生成，请用 <a href="#api-force-update"><code>forceUpdate()</code></a>。</li>
-        <li><strong>错误处理。</strong>文本和属性里的错误会被捕获，更新继续。<code>when()</code> 的条件抛错时，错误会被记录，这个 <code>when()</code> 从此不再更新。<code>list()</code> 的 <code>items</code> 或 <code>renderItem</code> 抛错时，错误会直接从 <code>update()</code> 抛出来，后面的步骤也不会再执行。</li>
+        <li><strong>错误处理。</strong>错误会被捕获并记录，更新继续。<code>when()</code> 或 <code>list()</code> 的函数抛错后，会在下一次 <code>update()</code> 时重新执行。如果是在渲染分支或行时抛错，这个块在那之前保持为空。</li>
         <li><strong>服务端。</strong>在服务端，<code>update()</code> 是空操作。</li>
       </ul>
     `,

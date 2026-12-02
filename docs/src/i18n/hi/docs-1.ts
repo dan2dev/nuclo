@@ -482,7 +482,7 @@ const Profile = () =>
         <li><strong>यह सब कुछ चलाता है।</strong> हर dynamic value हर call पर चलती है, चाहे उसका data बदला हो या नहीं। जिन values में बदलाव नहीं होता, वे DOM में दोबारा नहीं लिखी जातीं। Dynamic values को तेज़ रखिए और उनमें side effects मत रखिए।</li>
         <li><strong>सिर्फ़ document में मौजूद nodes।</strong> <code>update()</code> चलते समय कोई node document में नहीं है, तो Nuclo उसे track करना बंद कर देता है। बाद में आप उसे जोड़ भी दें, तब भी वह दोबारा update नहीं होता। यह <code>list()</code> और <code>when()</code> पर भी लागू होता है। इसलिए ऐसे container में render कीजिए जो document में हो।</li>
         <li><strong>Static values कभी नहीं बदलतीं।</strong> Element बनते ही सादे strings और attribute values तय हो जाते हैं। उन्हें दोबारा बनाना हो तो <a href="#api-force-update"><code>forceUpdate()</code></a> इस्तेमाल कीजिए।</li>
-        <li><strong>Errors।</strong> Text और attribute के errors पकड़ लिए जाते हैं, और pass चलता रहता है। किसी <code>when()</code> की condition error throw करे, तो error log होता है और वह <code>when()</code> update होना बंद कर देता है। <code>list()</code> का <code>items</code> या <code>renderItem</code> function error throw करे, तो वह <code>update()</code> से बाहर निकल जाता है और बाकी steps नहीं चलते।</li>
+        <li><strong>Errors।</strong> Errors पकड़कर log किए जाते हैं, और pass चलता रहता है। <code>when()</code> या <code>list()</code> का जो function error throw करे, वह अगले <code>update()</code> पर फिर चलता है। अगर error किसी branch या row को render करते समय आया, तो वह block तब तक खाली रहता है।</li>
         <li><strong>Server।</strong> <code>update()</code> server पर कुछ नहीं करता।</li>
       </ul>
     `,

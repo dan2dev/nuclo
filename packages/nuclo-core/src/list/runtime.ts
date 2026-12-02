@@ -22,6 +22,7 @@ import { getFactoryMods, getFactoryTag, withMetadataOnlyFactories, getMetadataOn
 import { analyzeFactory, prepareSkeleton, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
 import { mountQueueMark, cancelMountsSince } from "../element/lifecycle";
 import { isViewAnchor } from "../region/runtime";
+import { logError } from "../shared/errors";
 
 function arraysEqual<T>(a: readonly T[], b: readonly T[]) {
   if (a === b) return true;
@@ -758,6 +759,12 @@ function updateListSet(set: Set<WeakRef<Comment>>) {
     runtime.currentFlushEpoch = updateListFlushEpoch;
     try {
       sync(runtime);
+    } catch (error) {
+      // Same policy as a throwing text/attribute resolver: log, keep the pass
+      // going (other lists, when() blocks, reactive nodes, onMount) and try
+      // again on the next update(). sync() already reset the list to a state
+      // the next diff can rebuild from.
+      logError("list() threw during update; it is retried on the next update()", error);
     } finally {
       runtime.currentFlushEpoch = undefined;
     }

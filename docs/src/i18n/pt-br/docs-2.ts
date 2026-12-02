@@ -991,7 +991,7 @@ async function loadData() {
       <p>As linhas de itens que continuam na lista são preservadas, e não renderizadas de novo. Para campos que mudam, use valores dinâmicos como <code>() =&gt; todo.text</code>. Veja <a href="#api-list"><code>list()</code></a>.</p>
 
       <h3>Por que parte da minha UI parou de atualizar?</h3>
-      <p>Em geral, os nós dela não estavam no documento quando o <code>update()</code> rodou. O Nuclo para de rastrear esses nós, mesmo que você os anexe depois, então renderize dentro de um container que já esteja no documento. Há outras duas causas: um <code>when()</code> cuja condição lança erro para de atualizar, e uma função de texto que lança erro na primeira execução fica vazia. Veja <a href="#api-update"><code>update()</code></a>.</p>
+      <p>Em geral, os nós dela não estavam no documento quando o <code>update()</code> rodou. O Nuclo para de rastrear esses nós, mesmo que você os anexe depois, então renderize dentro de um container que já esteja no documento. Há outras duas causas: um <code>when()</code> cuja condição continua lançando erro não muda, e uma função de texto que lança erro na primeira execução fica vazia. Veja <a href="#api-update"><code>update()</code></a>.</p>
 
       <h3>Quando devo usar o <code>forceUpdate()</code>?</h3>
       <p>Só para mudanças raras em valores estáticos, como trocar o idioma. Para todo o resto, use <code>update()</code>. Veja <a href="#api-force-update"><code>forceUpdate()</code></a>.</p>

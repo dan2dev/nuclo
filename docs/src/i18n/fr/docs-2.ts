@@ -991,7 +991,7 @@ async function loadData() {
       <p>Les lignes des éléments toujours présents dans la liste sont conservées, pas rendues de nouveau. Pour les champs qui changent, utilisez des valeurs dynamiques comme <code>() =&gt; todo.text</code>. Voir <a href="#api-list"><code>list()</code></a>.</p>
 
       <h3>Pourquoi une partie de mon interface ne se met-elle plus à jour ?</h3>
-      <p>Le plus souvent, ses nœuds n'étaient pas dans le document au moment où <code>update()</code> s'est exécuté. Nuclo cesse alors de les suivre, même une fois rattachés : faites donc le rendu dans un conteneur déjà présent dans le document. Deux autres causes possibles : un <code>when()</code> dont la condition lève une exception cesse de se mettre à jour, et une fonction texte qui lève une exception dès sa première exécution reste vide. Voir <a href="#api-update"><code>update()</code></a>.</p>
+      <p>Le plus souvent, ses nœuds n'étaient pas dans le document au moment où <code>update()</code> s'est exécuté. Nuclo cesse alors de les suivre, même une fois rattachés : faites donc le rendu dans un conteneur déjà présent dans le document. Deux autres causes possibles : un <code>when()</code> dont la condition continue de lever une exception ne change pas, et une fonction texte qui lève une exception dès sa première exécution reste vide. Voir <a href="#api-update"><code>update()</code></a>.</p>
 
       <h3>Quand faut-il utiliser <code>forceUpdate()</code> ?</h3>
       <p>Seulement pour les changements rares qui touchent des valeurs statiques, comme un changement de langue. Pour tout le reste, utilisez <code>update()</code>. Voir <a href="#api-force-update"><code>forceUpdate()</code></a>.</p>

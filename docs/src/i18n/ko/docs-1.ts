@@ -482,7 +482,7 @@ const Profile = () =>
         <li><strong>전부 실행합니다.</strong> 데이터가 바뀌지 않았더라도 모든 동적 값이 호출될 때마다 실행되고, 건너뛰는 건 DOM 쓰기뿐입니다. 동적 값 함수는 빠르고 부수 효과가 없게 작성하세요.</li>
         <li><strong>문서 안에 있는 노드만.</strong> <code>update()</code>가 실행될 때 문서에 없는 노드는 Nuclo가 추적을 멈추고, 나중에 붙여도 다시 갱신되지 않습니다. <code>list()</code>와 <code>when()</code>도 마찬가지이니, 문서 안에 있는 컨테이너에 렌더링하세요.</li>
         <li><strong>정적 값은 바뀌지 않습니다.</strong> 일반 문자열과 속성 값은 요소를 만들 때 고정됩니다. 다시 만들려면 <a href="#api-force-update"><code>forceUpdate()</code></a>를 쓰세요.</li>
-        <li><strong>오류.</strong> 텍스트와 속성 함수의 오류는 잡아 두고 나머지를 계속 진행합니다. <code>when()</code> 조건에서 오류가 나면 기록한 뒤 그 <code>when()</code>의 갱신을 멈춥니다. <code>list()</code>의 <code>items</code>나 <code>renderItem</code> 함수에서 오류가 나면 <code>update()</code> 호출자에게 그대로 전파되고 이후 단계는 실행되지 않습니다.</li>
+        <li><strong>오류.</strong> 오류는 잡아서 기록하고 나머지를 계속 진행합니다. 오류가 난 <code>when()</code>이나 <code>list()</code>의 함수는 다음 <code>update()</code>에서 다시 실행됩니다. 분기나 행을 렌더링하다가 오류가 났다면 그 블록은 그때까지 비어 있습니다.</li>
         <li><strong>서버.</strong> 서버에서 <code>update()</code>는 아무 일도 하지 않습니다.</li>
       </ul>
     `,

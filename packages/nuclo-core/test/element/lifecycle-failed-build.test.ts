@@ -61,7 +61,7 @@ describe("lifecycle — a build that throws never mounts what it discarded", () 
 
     state.items = [...state.items, { id: 2 }, { id: 3 }, { id: 4 }];
     state.failOn = 4;
-    expect(() => update()).toThrow("boom");
+    update(); // the row throws; list() logs and resets itself
 
     state.failOn = -1;
     update();
@@ -94,7 +94,7 @@ describe("lifecycle — a build that throws never mounts what it discarded", () 
 
     state.groups = [...state.groups, { id: "b", rows: [1, 2, 3] }, { id: "c", rows: [1] }];
     state.failOn = "c";
-    expect(() => update()).toThrow();
+    update();
     // Give a later, unrelated flush the chance to fire leftovers.
     state.groups = [];
     state.failOn = "";
@@ -114,7 +114,7 @@ describe("lifecycle — a build that throws never mounts what it discarded", () 
     );
 
     show = true;
-    update(); // the branch throws; when() logs and unregisters itself
+    update(); // the branch throws; when() logs and retries on every update()
     update();
     update();
 
@@ -122,11 +122,13 @@ describe("lifecycle — a build that throws never mounts what it discarded", () 
     expect(container.querySelector("section")).toBeNull();
   });
 
-  it("when(): content inserted before the throwing item stays and mounts", () => {
+  it("when(): content inserted before the throwing item is dropped with the rest and never mounts", () => {
     const { log, hooks } = probe();
     let show = false;
+    let fail = true;
+    const maybeThrow = ((_parent: unknown, _index: number): void => { if (fail) throw new Error("boom"); }) as unknown as NodeModFn<ElementTagName>;
     render(
-      div(when(() => show, b("first", ...hooks("first")), section(i("second", ...hooks("second")), throwingModifier))),
+      div(when(() => show, b("first", ...hooks("first")), section(i("second", ...hooks("second")), maybeThrow))),
       container,
     );
 
@@ -134,9 +136,18 @@ describe("lifecycle — a build that throws never mounts what it discarded", () 
     update();
     update();
 
-    // <b> was inserted before the branch threw: it is live, so it mounts.
+    // <b> was inserted before the branch threw: the half-rendered branch is
+    // cleared as a whole, so nothing of it is left and nothing mounted.
+    expect(container.querySelector("b")).toBeNull();
+    expect(log).toEqual([]);
+
+    // The branch is retried: once it stops throwing it renders and mounts, once.
+    fail = false;
+    update();
+    update();
     expect(container.querySelector("b")).not.toBeNull();
-    expect(log).toEqual(["mount first"]);
+    expect(container.querySelector("section")).not.toBeNull();
+    expect(log).toEqual(["mount first", "mount second"]);
   });
 
   it("render(): a root that throws while building mounts nothing, ever", () => {
