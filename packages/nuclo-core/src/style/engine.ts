@@ -23,7 +23,7 @@
  * every copy of this module share the same state regardless of how many
  * times it ends up bundled.
  *
- * The registry never shrinks on its own: atomCache/atomMeta/rawKeys/
+ * The registry never shrinks on its own: atomCache/atomMeta/mergeCache/rawKeys/
  * baseRules/queryRules retain every rule for the life of the process —
  * content-addressed dedup needs a durable record of what each class means,
  * and the engine has no way to know whether a minted class still backs a
@@ -38,12 +38,24 @@
  */
 
 export interface BlockMeta {
+	readonly className: string;
 	readonly query: string | undefined;
 	readonly suffix: string;
-	readonly decls: ReadonlyArray<readonly [string, string]>;
+	/** Id of the (query, suffix) selector context — cx()'s conflict key. */
+	readonly context: number;
+	/**
+	 * The block's atomCache key (the same string instance, so it costs nothing
+	 * extra) and where its length-prefixed declarations start in it. Classes
+	 * are rarely merged, so declarations are decoded from the key on demand
+	 * instead of being retained as an array per class.
+	 */
+	readonly key: string;
+	readonly declsAt: number;
 	/** Author-supplied identity from `css(name, …)`; inherited by cx() merges. */
 	readonly name: string | undefined;
 }
+
+type RuleEntry = string | BlockMeta;
 
 interface EngineState {
 	// Registry — the source of truth for all generated CSS.
@@ -52,17 +64,31 @@ interface EngineState {
 	// declarations). This is what lets cx() merge two same-context classes at the
 	// declaration level instead of guessing: the engine can always recover the
 	// exact content of any class it minted.
+	// contextIds: context key -> small integer id, so cx() groups classes by
+	// context without rebuilding a key string per class.
+	// mergeCache: "first second" -> merged class, so a repeated cx() merge is one lookup.
 	atomCache: Map<string, string>;
 	atomMeta: Map<string, BlockMeta>;
+	contextIds: Map<string, number>;
+	mergeCache: Map<string, string>;
 	rawKeys: Set<string>;
-	baseRules: string[];
-	queryRules: Map<string, string[]>;
+	// baseRules/queryRules: every rule in cascade order. A generated block is
+	// stored as its BlockMeta — a reference, not a second copy of its text; the
+	// rule text is rebuilt by ruleText() for CSSOM insertion and getCssText().
+	// Raw rules (keyframes, global styles) are stored as text.
+	baseRules: RuleEntry[];
+	queryRules: Map<string, RuleEntry[]>;
 	styleEpoch: number;
 
 	// Memoized getCssText() output. SSR calls getCssText() once per request, but the
 	// rule set is stable after warmup — so the serialized sheet is recomputed only
 	// when a new rule is actually recorded. Invalidated in record() and resetStyles().
 	cssTextCache: string | null;
+	// Serialized text of each rule list (baseRules and every queryRules array)
+	// and how many of its entries that text covers. Rule lists only grow, so a
+	// getCssText() after new rules serializes just the new entries. Filled only
+	// by getCssText(): a browser that never serializes the sheet retains none.
+	listTexts: Map<RuleEntry[], { text: string; count: number }>;
 
 	// Browser CSSOM state. Base rules occupy [0, baseRuleCount); grouping rules
 	// (one per query, created in registration order) live after them. CSSRule
@@ -84,11 +110,14 @@ function createState(): EngineState {
 	return {
 		atomCache: new Map(),
 		atomMeta: new Map(),
+		contextIds: new Map(),
+		mergeCache: new Map(),
 		rawKeys: new Set(),
 		baseRules: [],
 		queryRules: new Map(),
 		styleEpoch: 0,
 		cssTextCache: null,
+		listTexts: new Map(),
 		sheet: null,
 		sheetDocument: null,
 		baseRuleCount: 0,
@@ -98,7 +127,7 @@ function createState(): EngineState {
 	};
 }
 
-const ENGINE_STATE_KEY = Symbol.for("nuclo.style.engine.v1");
+const ENGINE_STATE_KEY = Symbol.for("nuclo.style.engine.v2");
 const globalScope = globalThis as unknown as Record<symbol, EngineState>;
 // Importing the runtime does not allocate the registry until styling is used.
 let cachedState: EngineState | undefined;
@@ -262,17 +291,13 @@ function getOrCreateGroup(s: CSSStyleSheet, query: string): CSSGroupingRule | nu
 export function ensureSheet(): CSSStyleSheet | null {
 	const state = getState();
 	if (typeof document === "undefined") return null;
+	// Checked first: this is the whole cost of a cache hit in css()/cx()/variants().
+	if (state.sheet && state.sheetDocument === document && state.sheet.ownerNode?.isConnected) {
+		return state.sheet;
+	}
 	// The nuclo SSR polyfill provides a document without getElementById — in
 	// that context rules accumulate in the registry for getCssText() only.
 	if (typeof document.getElementById !== "function") return null;
-	if (
-		state.sheet &&
-		state.sheetDocument === document &&
-		state.sheet.ownerNode &&
-		(state.sheet.ownerNode as Element).isConnected
-	) {
-		return state.sheet;
-	}
 	const existing = document.getElementById("nuclo-styles");
 	let el: HTMLStyleElement;
 	if (existing?.tagName === "STYLE") {
@@ -305,15 +330,15 @@ export function ensureSheet(): CSSStyleSheet | null {
 		state.externalRules = new Map();
 		indexExternalRules(state.sheet.cssRules);
 	}
-	for (const rule of state.baseRules) insertBase(state.sheet, rule);
+	for (const rule of state.baseRules) insertBase(state.sheet, ruleText(rule));
 	for (const [query, rules] of state.queryRules) {
 		const group = getOrCreateGroup(state.sheet, query);
-		if (group) for (const rule of rules) insertGrouped(group, rule);
+		if (group) for (const rule of rules) insertGrouped(group, ruleText(rule));
 	}
 	return state.sheet;
 }
 
-function record(rule: string, query: string | undefined) {
+function record(rule: RuleEntry, query: string | undefined) {
 	const state = getState();
 	// Bind/replay *before* this rule joins the registry, so a fresh bind's
 	// replay only ever covers previously-known rules — never this one twice.
@@ -333,10 +358,10 @@ function record(rule: string, query: string | undefined) {
 
 	if (s) {
 		if (query === undefined) {
-			insertBase(s, rule);
+			insertBase(s, ruleText(rule));
 		} else {
 			const group = getOrCreateGroup(s, query);
-			if (group) insertGrouped(group, rule);
+			if (group) insertGrouped(group, ruleText(rule));
 		}
 	}
 }
@@ -368,6 +393,16 @@ function appendKeyPart(key: string, value: string) {
 	return key + value.length + ":" + value;
 }
 
+/** Inverse of appendKeyPart: push every length-prefixed part of `key` from `at` onto `out`. */
+function decodeKeyParts(key: string, at: number, out: string[]) {
+	while (at < key.length) {
+		const colon = key.indexOf(":", at);
+		const end = colon + 1 + Number(key.slice(at, colon));
+		out.push(key.slice(colon + 1, end));
+		at = end;
+	}
+}
+
 export function expandAmpersands(input: string, replacement: string) {
 	let expanded = "";
 	let quote = 0;
@@ -397,6 +432,16 @@ function selectorFor(className: string, suffix: string) {
 	return selector + expandAmpersands(suffix, selector);
 }
 
+/** CSS text of a recorded rule; a generated block's is rebuilt from its key. */
+function ruleText(rule: RuleEntry) {
+	if (typeof rule === "string") return rule;
+	const decls: string[] = [];
+	decodeKeyParts(rule.key, rule.declsAt, decls);
+	let body = "";
+	for (let i = 0; i < decls.length; i += 2) body += (i ? ";" : "") + decls[i] + ":" + decls[i + 1];
+	return selectorFor(rule.className, rule.suffix) + "{" + body + "}";
+}
+
 /**
  * True for strings usable verbatim as an unescaped CSS class selector:
  * letters/digits/`-`/`_`, not starting with a digit or `-`+digit.
@@ -424,6 +469,7 @@ function isValidClassName(name: string) {
 
 /**
  * Mint (or reuse) the class for a declaration block in a selector context.
+ * `decls` is a flat [prop, value, prop, value, …] list.
  *
  * Declarations keep their authored order — CSS resolves shorthand/longhand
  * and repeated-property conflicts by declaration order, so reordering (e.g.
@@ -442,15 +488,11 @@ function isValidClassName(name: string) {
 export function atomBlock(
 	query: string | undefined,
 	suffix: string,
-	decls: ReadonlyArray<readonly [string, string]>,
+	decls: readonly string[],
 	name?: string,
 	exactName = false,
 ) {
 	const state = getState();
-	let contextKey = contextKeyOf(query, suffix);
-	for (const [prop, value] of decls) {
-		contextKey = appendKeyPart(appendKeyPart(contextKey, prop), value);
-	}
 	if (name !== undefined && !isValidClassName(name)) {
 		console.warn(
 			`[nuclo] css() name ${JSON.stringify(name)} is not a valid CSS class name ` +
@@ -458,7 +500,10 @@ export function atomBlock(
 		);
 		name = undefined;
 	}
-	const declKey = name === undefined ? "a" + contextKey : "n" + appendKeyPart("", name) + contextKey;
+	const contextKey = contextKeyOf(query, suffix);
+	let declKey = name === undefined ? "a" + contextKey : "n" + appendKeyPart("", name) + contextKey;
+	const declsAt = declKey.length;
+	for (let i = 0; i < decls.length; i++) declKey = appendKeyPart(declKey, decls[i]);
 	let className = state.atomCache.get(declKey);
 	if (className !== undefined) {
 		// Touch the sheet so a swapped document (tests) gets the replayed rules.
@@ -475,14 +520,17 @@ export function atomBlock(
 				`[nuclo] css() name ${JSON.stringify(className)} is already used by a different style. ` +
 					"Both rules are emitted under the same class, so they will override each other — rename one.",
 			);
+			// The class now means the newer block: merges cached against the older one are stale.
+			state.mergeCache.clear();
 		}
 	}
 
-	let body = "";
-	for (const [prop, value] of decls) body += (body ? ";" : "") + prop + ":" + value;
+	let context = state.contextIds.get(contextKey);
+	if (context === undefined) state.contextIds.set(contextKey, (context = state.contextIds.size));
+	const meta: BlockMeta = { className, query, suffix, context, key: declKey, declsAt, name };
 	state.atomCache.set(declKey, className);
-	state.atomMeta.set(className, { query, suffix, decls, name });
-	record(selectorFor(className, suffix) + "{" + body + "}", query);
+	state.atomMeta.set(className, meta);
+	record(meta, query);
 	return className;
 }
 
@@ -497,23 +545,35 @@ export function atomBlock(
  */
 export function mergeBlocks(first: string, second: string) {
 	const state = getState();
+	// Class names never contain a space, so the pair key is unambiguous.
+	const pair = first + " " + second;
+	const cached = state.mergeCache.get(pair);
+	if (cached !== undefined) {
+		ensureSheet();
+		return cached;
+	}
 	const a = state.atomMeta.get(first);
 	const b = state.atomMeta.get(second);
 	if (!a || !b) return second; // unknown input — nothing to merge with
-	const concat = [...a.decls, ...b.decls];
+	const concat: string[] = [];
+	decodeKeyParts(a.key, a.declsAt, concat);
+	decodeKeyParts(b.key, b.declsAt, concat);
 	// Keep only the last occurrence of each exact property, at its position —
 	// so a later `padding` still fully resets an earlier `padding-top`.
 	const lastIndex = new Map<string, number>();
-	for (let i = 0; i < concat.length; i++) lastIndex.set(concat[i][0], i);
-	const merged = concat.filter((decl, i) => lastIndex.get(decl[0]) === i);
-	return atomBlock(a.query, a.suffix, merged, a.name ?? b.name);
+	for (let i = 0; i < concat.length; i += 2) lastIndex.set(concat[i], i);
+	const merged: string[] = [];
+	for (let i = 0; i < concat.length; i += 2) {
+		if (lastIndex.get(concat[i]) === i) merged.push(concat[i], concat[i + 1]);
+	}
+	const className = atomBlock(a.query, a.suffix, merged, a.name ?? b.name);
+	state.mergeCache.set(pair, className);
+	return className;
 }
 
-/** Conflict key (query|suffix) for a generated class — lets cx() group classes by selector context. */
-export function conflictKeyOf(className: string): string | undefined {
-	const state = getState();
-	const meta = state.atomMeta.get(className);
-	return meta === undefined ? undefined : contextKeyOf(meta.query, meta.suffix);
+/** Selector-context id of a generated class — lets cx() group classes by context; undefined for classes the engine didn't mint. */
+export function conflictKeyOf(className: string) {
+	return getState().atomMeta.get(className)?.context;
 }
 
 /** Current registry generation, used to invalidate per-instance WeakMap hits after resetStyles(). */
@@ -532,13 +592,25 @@ export function addRawRule(dedupeKey: string, rule: string) {
 	record(rule, undefined);
 }
 
+function listText(state: EngineState, rules: RuleEntry[]) {
+	let part = state.listTexts.get(rules);
+	if (!part) state.listTexts.set(rules, (part = { text: "", count: 0 }));
+	if (part.count < rules.length) {
+		// join() rather than +=: one flat string, not a rope pinning every piece.
+		const texts = [part.text];
+		for (; part.count < rules.length; part.count++) texts.push(ruleText(rules[part.count]));
+		part.text = texts.join("");
+	}
+	return part.text;
+}
+
 /** All generated CSS — base rules first, then at-rule groups in registration order. */
 export function getCssText() {
 	const state = getState();
 	if (state.cssTextCache !== null) return state.cssTextCache;
-	let out = state.baseRules.join("");
+	let out = listText(state, state.baseRules);
 	for (const [query, rules] of state.queryRules) {
-		if (rules.length > 0) out += query + "{" + rules.join("") + "}";
+		if (rules.length > 0) out += query + "{" + listText(state, rules) + "}";
 	}
 	state.cssTextCache = out;
 	return out;
@@ -549,11 +621,14 @@ export function resetStyles() {
 	const state = getState();
 	state.atomCache.clear();
 	state.atomMeta.clear();
+	state.contextIds.clear();
+	state.mergeCache.clear();
 	state.rawKeys.clear();
 	state.baseRules.length = 0;
 	state.queryRules.clear();
 	state.groupRules.clear();
 	state.cssTextCache = null;
+	state.listTexts.clear();
 	state.baseRuleCount = 0;
 	state.sheet = null;
 	state.sheetDocument = null;

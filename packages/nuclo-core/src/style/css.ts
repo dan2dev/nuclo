@@ -12,7 +12,7 @@
  *   const button = css({ px: 24, py: 12, bg: "primary", rounded: 8, hover: { bg: "#4f46e5" } });
  *   div(button, "Save"); // button is { className } — a regular nuclo attributes object
  */
-import { atomBlock, addRawRule, conflictKeyOf, contextKeyOf, ensureSheet, expandAmpersands, getStyleEpoch, hash, mergeBlocks, registerQueries } from "./engine";
+import { atomBlock, addRawRule, conflictKeyOf, ensureSheet, expandAmpersands, getStyleEpoch, hash, mergeBlocks, registerQueries } from "./engine";
 import { camelToKebab } from "../shared/strings";
 
 // ---------------------------------------------------------------------------
@@ -251,7 +251,10 @@ function makeResult(className: string): StyleResult {
 	return new StyleResultImpl(className);
 }
 
-function pickClass(picked: Map<string, string>, name: string) {
+/** Generated classes are keyed by context id (number), external ones by their own name. */
+type Picked = Map<number | string, string>;
+
+function pickClass(picked: Picked, name: string) {
 	const key = conflictKeyOf(name);
 	if (key === undefined) {
 		// External class the engine didn't mint — pass through, dedupe by name.
@@ -266,7 +269,7 @@ function pickClass(picked: Map<string, string>, name: string) {
 	else picked.set(key, mergeBlocks(prev, name));
 }
 
-function collectClassString(className: string, picked: Map<string, string>) {
+function collectClassString(className: string, picked: Picked) {
 	let start = 0;
 	for (let i = 0; i <= className.length; i++) {
 		const code = i === className.length ? 32 : className.charCodeAt(i);
@@ -277,7 +280,7 @@ function collectClassString(className: string, picked: Map<string, string>) {
 	}
 }
 
-function collectClasses(inputs: readonly ClassInput[], picked: Map<string, string>) {
+function collectClasses(inputs: readonly ClassInput[], picked: Picked) {
 	for (const input of inputs) {
 		if (!input) continue;
 		if (typeof input === "string") {
@@ -291,19 +294,22 @@ function collectClasses(inputs: readonly ClassInput[], picked: Map<string, strin
 }
 
 function composeClassName(inputs: readonly ClassInput[]) {
-	const picked = new Map<string, string>();
+	const picked: Picked = new Map();
 	collectClasses(inputs, picked);
 	let className = "";
 	for (const name of picked.values()) className += (className ? " " : "") + name;
 	return className;
 }
 
-// Memoizes cx(a, b) by the identity of its two arguments — the shape of a
-// per-render `cx(base, active)` conditional-class helper, called with the
-// same two object references every time. Mirrors css()'s own memo (below):
+// Memoizes cx() by the identity of its (at most two) truthy arguments — the
+// shape of a per-render `cx(base, isActive && active)` conditional-class
+// helper, called with the same object references every time; EMPTY stands in
+// for a missing or falsy second argument. Mirrors css()'s own memo (below):
 // nested WeakMaps so entries die with either argument, epoch-gated so a
 // resetStyles() call can't hand back a className with no backing rule.
-const cxPairMemo = new WeakMap<object, WeakMap<object, { epoch: number; first: string; second: string; result: StyleResult }>>();
+type CxMemoEntry = { epoch: number; first: string; second: string; result: StyleResult };
+const cxPairMemo = new WeakMap<object, WeakMap<object, CxMemoEntry>>();
+const EMPTY = makeResult("");
 
 function isPlainCxObject(value: ClassInput): value is StyleResult {
 	return !!value && typeof value === "object" && !Array.isArray(value);
@@ -320,40 +326,43 @@ function isPlainCxObject(value: ClassInput): value is StyleResult {
  * as `cx(a, cond && b, c)`.
  */
 export function cx(...inputs: ClassInput[]): StyleResult {
-	if (inputs.length === 0) return makeResult("");
-	if (inputs.length === 1) {
-		const only = inputs[0];
-		if (!only) return makeResult("");
-		if (!Array.isArray(only)) {
-			const name = typeof only === "string" ? only : (only as StyleResult).className;
-			// Multiple tokens may include conflicting generated classes even in one input.
-			if (!/[\t\n\f\r ]/.test(name)) return makeResult(name);
-		}
+	// Falsy inputs contribute nothing, so only the truthy ones pick the path.
+	let a: ClassInput;
+	let b: ClassInput;
+	let count = 0;
+	for (let i = 0; i < inputs.length; i++) {
+		const input = inputs[i];
+		if (!input) continue;
+		if (count === 0) a = input;
+		else b = input;
+		count++;
+	}
+	if (count === 0) return makeResult("");
+	if (count === 1 && !Array.isArray(a)) {
+		const name = typeof a === "string" ? a : (a as StyleResult).className;
+		// Multiple tokens may include conflicting generated classes even in one input.
+		if (!/[\t\n\f\r ]/.test(name)) return makeResult(name);
 	}
 
-	if (inputs.length === 2 && isPlainCxObject(inputs[0]) && isPlainCxObject(inputs[1])) {
-		const a = inputs[0] as object;
-		const b = inputs[1] as object;
+	if (count <= 2 && isPlainCxObject(a) && (count === 1 || isPlainCxObject(b))) {
+		const second = count === 1 ? EMPTY : (b as StyleResult);
 		const epoch = getStyleEpoch();
 		const inner = cxPairMemo.get(a);
-		const hit = inner?.get(b);
-		if (hit !== undefined && hit.epoch === epoch && hit.first === inputs[0].className && hit.second === inputs[1].className) {
+		const hit = inner?.get(second);
+		if (hit !== undefined && hit.epoch === epoch && hit.first === a.className && hit.second === second.className) {
 			ensureSheet();
 			return hit.result;
 		}
 
 		const result = makeResult(composeClassName(inputs));
-		const bucket = inner ?? new WeakMap<object, { epoch: number; first: string; second: string; result: StyleResult }>();
-		bucket.set(b, { epoch, first: inputs[0].className, second: inputs[1].className, result });
+		const bucket = inner ?? new WeakMap<object, CxMemoEntry>();
+		bucket.set(second, { epoch, first: a.className, second: second.className, result });
 		if (!inner) cxPairMemo.set(a, bucket);
 		return result;
 	}
 
 	return makeResult(composeClassName(inputs));
 }
-
-/** Context key of a style's base (no query, no selector suffix) declarations. */
-const BASE_CONTEXT = contextKeyOf(undefined, "");
 
 // ---------------------------------------------------------------------------
 // Factory
@@ -379,20 +388,28 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 		return value;
 	}
 
-	/** Every (query, selector-suffix) context touched by one css() call collects its declarations here, then compiles to a single class. */
-	type Bucket = { query: string | undefined; suffix: string; decls: Array<[string, string]> };
+	/**
+	 * Every (query, selector-suffix) context touched by one css() call collects
+	 * its declarations here — a flat [prop, value, …] list — then compiles to a
+	 * single class.
+	 */
+	type Bucket = { query: string | undefined; suffix: string; decls: string[] };
 
-	function bucketFor(buckets: Map<string, Bucket>, query: string | undefined, suffix: string): Bucket {
-		const key = contextKeyOf(query, suffix);
-		let bucket = buckets.get(key);
-		if (!bucket) {
-			bucket = { query, suffix, decls: [] };
-			buckets.set(key, bucket);
+	// ponytail: linear scan — a style touches a handful of contexts; key the
+	// buckets with a Map if one style ever spans hundreds.
+	function bucketFor(buckets: Bucket[], query: string | undefined, suffix: string): Bucket {
+		for (let i = 0; i < buckets.length; i++) {
+			if (buckets[i].suffix === suffix && buckets[i].query === query) return buckets[i];
 		}
+		const bucket: Bucket = { query, suffix, decls: [] };
+		buckets.push(bucket);
 		return bucket;
 	}
 
-	function walk(style: Record<string, unknown>, query: string | undefined, suffix: string, buckets: Map<string, Bucket>) {
+	function walk(style: Record<string, unknown>, query: string | undefined, suffix: string, buckets: Bucket[]) {
+		// Every declaration of this block lands in the same bucket: resolve it on
+		// the first one rather than rebuilding its context key per property.
+		let decls: string[] | undefined;
 		for (const key in style) {
 			const value = style[key];
 			if (value == null || value === false) continue;
@@ -400,8 +417,8 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 			if (typeof value === "object") {
 				if (key === "raw") {
 					const raws = value as Record<string, string | number>;
-					const decls = bucketFor(buckets, query, suffix).decls;
-					for (const prop in raws) decls.push([prop, toCssValue(prop, raws[prop])]);
+					decls ??= bucketFor(buckets, query, suffix).decls;
+					for (const prop in raws) decls.push(prop, toCssValue(prop, raws[prop]));
 					continue;
 				}
 				const pseudo = (PSEUDO as Record<string, string | undefined>)[key];
@@ -430,19 +447,19 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 			if (value === true) {
 				const composite = COMPOSITE[key];
 				if (composite) {
-					const decls = bucketFor(buckets, query, suffix).decls;
-					for (const prop in composite) decls.push([prop, composite[prop]]);
+					decls ??= bucketFor(buckets, query, suffix).decls;
+					for (const prop in composite) decls.push(prop, composite[prop]);
 				}
 				continue;
 			}
 
+			decls ??= bucketFor(buckets, query, suffix).decls;
 			const targets = ALIAS[key];
 			if (targets !== undefined) {
-				const decls = bucketFor(buckets, query, suffix).decls;
-				for (const prop of targets) decls.push([prop, toCssValue(prop, value as string | number)]);
+				for (let i = 0; i < targets.length; i++) decls.push(targets[i], toCssValue(targets[i], value as string | number));
 			} else {
 				const prop = kebab(key);
-				bucketFor(buckets, query, suffix).decls.push([prop, toCssValue(prop, value as string | number)]);
+				decls.push(prop, toCssValue(prop, value as string | number));
 			}
 		}
 	}
@@ -481,25 +498,26 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 			return hit.result;
 		}
 
-		const buckets = new Map<string, Bucket>();
+		const buckets: Bucket[] = [];
 		walk(style as Record<string, unknown>, undefined, "", buckets);
-		const classes: string[] = [];
-		for (const bucket of buckets.values()) {
-			if (bucket.decls.length === 0) continue;
+		let className = "";
+		for (const bucket of buckets) {
+			if (bucket.decls.length === 0) continue; // e.g. `raw: {}`
 			const isBase = bucket.query === undefined && bucket.suffix === "";
-			classes.push(atomBlock(bucket.query, bucket.suffix, bucket.decls, name, isBase));
+			className += (className ? " " : "") + atomBlock(bucket.query, bucket.suffix, bucket.decls, name, isBase);
 		}
-		const result = makeResult(classes.join(" "));
+		const result = makeResult(className);
 		memo.set(style, { epoch, name, result });
 		return result;
 	}
 
 	/** Top-level declarations only (nested blocks are ignored), serialized. */
 	function flatDecls(style: Record<string, unknown>) {
-		const buckets = new Map<string, Bucket>();
+		const buckets: Bucket[] = [];
 		walk(style, undefined, "", buckets);
+		const flat = bucketFor(buckets, undefined, "").decls;
 		let decls = "";
-		for (const [prop, value] of buckets.get(BASE_CONTEXT)?.decls ?? []) decls += (decls ? ";" : "") + prop + ":" + value;
+		for (let i = 0; i < flat.length; i += 2) decls += (i ? ";" : "") + flat[i] + ":" + flat[i + 1];
 		return decls;
 	}
 
@@ -569,26 +587,29 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 				cache.clear();
 				cacheEpoch = epoch;
 			}
-			// Resolve final selection: defaults, overridden by explicit props.
-			const selection: Record<string, string> = {};
-			for (const group of groupNames) {
-				const provided = props ? (props as Record<string, unknown>)[group] : undefined;
-				const chosen = provided !== undefined && provided !== null ? provided : defaults[group];
-				if (chosen === undefined || chosen === null) continue;
-				selection[group] = normalize(chosen);
-			}
-
-			// Cache the compiled result per selection (stable group order).
+			// Resolve the selection — defaults, overridden by explicit props — into
+			// the cache key alone (stable group order, length-prefixed values); the
+			// selection object is only built on a miss.
 			let key = "";
-			for (const group of groupNames) {
-				const value = selection[group];
-				key += group.length + ":" + group;
-				key += value === undefined ? "-" : "+" + value.length + ":" + value;
+			for (let i = 0; i < groupNames.length; i++) {
+				const chosen = (props as Record<string, unknown> | undefined)?.[groupNames[i]] ?? defaults[groupNames[i]];
+				if (chosen == null) {
+					key += "-";
+				} else {
+					const value = normalize(chosen);
+					key += value.length + ":" + value;
+				}
 			}
 			const cached = cache.get(key);
 			if (cached) {
 				ensureSheet();
 				return cached;
+			}
+
+			const selection: Record<string, string> = {};
+			for (const group of groupNames) {
+				const chosen = (props as Record<string, unknown> | undefined)?.[group] ?? defaults[group];
+				if (chosen != null) selection[group] = normalize(chosen);
 			}
 
 			let merged: Record<string, unknown> = {};

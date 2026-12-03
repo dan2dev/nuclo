@@ -63,4 +63,75 @@ describe('style cache correctness and CSSOM work', () => {
 		expect(group.cssRules.length).toBe(hydrate ? 201 : 200);
 		serialize.mockRestore();
 	});
+
+	it('memoizes cx() with a falsy second argument and re-emits its rules after resetStyles', () => {
+		const { css } = createCss();
+		const style = { p: 8, hover: { color: 'red' } } as const;
+		const base = css(style);
+		const off = cx(base, false);
+		expect(off.className).toBe(base.className);
+		expect(cx(base, null)).toBe(off);
+		expect(cx(undefined, base)).toBe(off);
+		const mutable = { className: 'one two' };
+		expect(cx(mutable, false).className).toBe('one two');
+		mutable.className = 'three';
+		expect(cx(mutable, false).className).toBe('three');
+		resetStyles();
+		expect(cx(css(style), false).className).toBe(base.className);
+		expect(getCssText()).toContain('padding:8px');
+	});
+
+	it('re-emits a cached three-way merge after resetStyles', () => {
+		const { css } = createCss();
+		const compose = () => cx(css({ p: 8, color: 'red' }), css({ color: 'blue' }), css({ m: 2 })).className;
+		const first = compose();
+		expect(compose()).toBe(first);
+		const text = getCssText();
+		resetStyles();
+		expect(compose()).toBe(first);
+		expect(getCssText()).toBe(text);
+		expect(text).toContain(`.${first}{padding:8px;color:blue;margin:2px}`);
+	});
+
+	it('serializes the same rule text it inserts, including values with colons and digits', () => {
+		const { css } = createCss({ screens: { md: '(min-width: 768px)' } });
+		const cls = css({ raw: { '--u': 'url(data:a;b,12:3)', '--n': '10:20' }, md: { content: '"7:x"' } }).className.split(' ');
+		const sheet = (document.getElementById('nuclo-styles') as HTMLStyleElement).sheet as CSSStyleSheet;
+		expect(sheet.cssRules.length).toBe(2);
+		expect(getCssText()).toBe(
+			`.${cls[0]}{--u:url(data:a;b,12:3);--n:10:20}@media (min-width: 768px){.${cls[1]}{content:"7:x"}}`,
+		);
+	});
+
+	it('mints no class for a block with no declarations', () => {
+		const { css } = createCss();
+		expect(css({ raw: {} }).className).toBe('');
+		expect(css({ hover: { raw: {} } }).className).toBe('');
+		expect(getCssText()).toBe('');
+	});
+
+	it('does not reuse a cached merge after a named class is redefined', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { css } = createCss();
+		const other = css({ color: 'green' });
+		const first = cx(css('dup', { p: 1 }), other).className;
+		const second = cx(css('dup', { m: 2 }), other).className;
+		expect(second).not.toBe(first);
+		expect(getCssText()).toContain(`.${second}{margin:2px;color:green}`);
+		warn.mockRestore();
+	});
+
+	it('serializes rules added between getCssText() calls in cascade order', () => {
+		const { css, globalStyle } = createCss({ screens: { md: '(min-width: 768px)' } });
+		const a = css({ p: 1, md: { p: 2 } }).className.split(' ');
+		expect(getCssText()).toBe(`.${a[0]}{padding:1px}@media (min-width: 768px){.${a[1]}{padding:2px}}`);
+		globalStyle('body', { m: 0 });
+		const b = css({ m: 3, md: { m: 4 } }).className.split(' ');
+		expect(getCssText()).toBe(
+			`.${a[0]}{padding:1px}body{margin:0}.${b[0]}{margin:3px}` +
+				`@media (min-width: 768px){.${a[1]}{padding:2px}.${b[1]}{margin:4px}}`,
+		);
+		resetStyles();
+		expect(getCssText()).toBe('');
+	});
 });

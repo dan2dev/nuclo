@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createCss } from '../../src/style';
 
 it('allocates the shared registry on first style, not import or an empty theme', () => {
-	const key = Symbol.for('nuclo.style.engine.v1');
+	const key = Symbol.for('nuclo.style.engine.v2');
 	const scope = globalThis as unknown as Record<symbol, unknown>;
 	expect(scope[key]).toBeUndefined();
 	const instance = createCss();
