@@ -13,7 +13,7 @@
  *     the longest increasing subsequence of old positions never move, and
  *     freshly built rows are inserted straight into the parent.
  */
-import { createMarkerPair, clearBetweenMarkers, safeRemoveChild, cleanupNodeTree } from "../shared/dom";
+import { createMarkerPair, clearBetweenMarkers, safeRemoveChild, cleanupNodeTree, setMarkerRelease } from "../shared/dom";
 import { isHydrating, isSerializing, claimMarkerPair, peekChild, setCursor, runFreshAtCursor } from "../hydration";
 import type { ListRuntime, ListItemRecord } from "./types";
 import { all, membersOf, track, LIST_KIND, type UpdateScope } from "../update/scope";
@@ -133,6 +133,7 @@ function renderItem<TItem, TTagName extends ElementTagName>(
           }
           runtime.template = { tmpl, skeleton };
           runtime.rowShape = tmpl;
+          if (tmpl.subtreeEvents) setMarkerRelease(runtime.startMarker, releaseTemplateRows);
         } else {
           runtime.template = null;
         }
@@ -175,6 +176,20 @@ function cleanupRow<TItem, TTagName extends ElementTagName>(
   const shape = runtime.rowShape;
   if (record.dyn !== null && shape) cleanupTemplateRow(shape, node as Element);
   else cleanupNodeTree(node);
+}
+
+/**
+ * An ancestor is removing the whole list (a when() around it closed, the row
+ * it stands in left): the cleanup walk finds everything in the rows except
+ * the handlers template rows hold as plain properties.
+ */
+function releaseTemplateRows(startMarker: Node) {
+  const runtime = listRuntimeByMarker.get(startMarker as Comment);
+  const shape = runtime?.rowShape;
+  if (!runtime || !shape) return;
+  for (const record of runtime.records) {
+    if (record.dyn !== null) cleanupTemplateRow(shape, record.element as unknown as Element);
+  }
 }
 
 /** Detaches one row (partial removals); the bulk paths use bulkClearRecords. */

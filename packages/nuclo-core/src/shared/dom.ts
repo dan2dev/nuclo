@@ -7,6 +7,24 @@ import { disposeElementLifecycle, hasActiveLifecycleRegistrations } from "../ele
 export const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
 /**
+ * What a marker's owner releases when cleanup walks over it, for the things
+ * the walk cannot find by itself: a list() holds its template rows' `on*`
+ * handlers as plain properties, with no listener record on the row.
+ *
+ * Kept apart from the lifecycle records on purpose. A release touches no
+ * tree, so it must not make every cleanup snapshot the children it walks
+ * (see hasActiveLifecycleRegistrations()). A property on the marker, like an
+ * element's listener records: the walk reads it on every comment it passes,
+ * and a WeakMap probe there showed up in bulk clears.
+ */
+const RELEASE = Symbol("nuclo.marker.release");
+type Releasing = Node & { [RELEASE]?: (marker: Node) => void };
+
+export function setMarkerRelease(marker: Comment, release: (marker: Node) => void) {
+  (marker as Releasing)[RELEASE] = release;
+}
+
+/**
  * Recursively removes all event listeners and reactive subscriptions from a node and its descendants
  * to prevent memory leaks when elements are removed from the DOM.
  */
@@ -25,6 +43,7 @@ export function cleanupNodeTree(node: Node) {
   } else if (type === 8) {
     // A region's start marker or a view's anchor carries a disposer.
     disposeElementLifecycle(node);
+    (node as Releasing)[RELEASE]?.(node);
     return;
   }
 

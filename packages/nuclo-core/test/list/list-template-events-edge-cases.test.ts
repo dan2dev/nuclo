@@ -27,6 +27,7 @@ declare const div: ExpandedElementBuilder<"div">;
 declare const span: ExpandedElementBuilder<"span">;
 declare const ul: ExpandedElementBuilder<"ul">;
 declare const li: ExpandedElementBuilder<"li">;
+declare const when: (condition: () => boolean, ...content: unknown[]) => NodeModFn<ElementTagName>;
 
 interface Row {
   id: number;
@@ -522,5 +523,112 @@ describe("ATTR_EVENT — lowercase native handler properties", () => {
     rows = makeRows(3);
     update();
     expect(mounted).toEqual([0, 1, 2]);
+  });
+});
+
+describe("template rows — an ancestor removes the whole list", () => {
+  // Template rows hold their `on*` handlers as plain properties, with no
+  // listener record for the cleanup walk to find: the list releases them
+  // when the walk reaches its marker.
+  type Attrs = ExpandedElementAttributes<ElementTagName>;
+  const HANDLERS: [string, (fn: () => void) => Attrs][] = [
+    ["onclick", (fn) => ({ onclick: fn }) as unknown as Attrs],
+    ["onClick", (fn) => ({ onClick: fn }) as unknown as Attrs],
+  ];
+
+  for (const [name, attrs] of HANDLERS) {
+    it(`releases ${name} handlers of every row when a when() around the list closes`, () => {
+      const log: number[] = [];
+      const rows = makeRows(4);
+      let open = true;
+      render(div(when(() => open, ul(list(() => rows, (row: Row) => li(a(attrs(() => { log.push(row.id); }), row.label)))))), container);
+      const anchors = Array.from(container.querySelectorAll("a"));
+      for (const el of anchors) click(el);
+      expect(log).toEqual([0, 1, 2, 3]);
+
+      open = false;
+      update();
+      expect(container.querySelector("ul")).toBeNull();
+      for (const el of anchors) click(el);
+      expect(log).toEqual([0, 1, 2, 3]);
+      expect(anchors.map((el) => el.onclick)).toEqual([null, null, null, null]);
+
+      // Rows built when it opens again have handlers of their own.
+      open = true;
+      update();
+      for (const el of Array.from(container.querySelectorAll("a"))) click(el);
+      expect(log).toEqual([0, 1, 2, 3, 0, 1, 2, 3]);
+    });
+  }
+
+  it("releases handlers on the row element itself and in nested children", () => {
+    const log: string[] = [];
+    const rows = makeRows(3);
+    let open = true;
+    render(
+      div(when(() => open, ul(list(() => rows, (row: Row) =>
+        li({ onclick: () => { log.push(`row:${row.id}`); } } as unknown as Attrs, span(b({ onclick: () => { log.push(`b:${row.id}`); } } as unknown as Attrs, row.label))),
+      )))),
+      container,
+    );
+    const cells = Array.from(container.querySelectorAll("b"));
+    open = false;
+    update();
+    for (const el of cells) click(el);
+    expect(log).toEqual([]);
+  });
+
+  it("releases handlers of a list nested in a row of another list", () => {
+    const log: number[] = [];
+    let groups = [{ id: 0, rows: makeRows(2) }, { id: 1, rows: makeRows(2, 10) }];
+    render(
+      div(list(() => groups, (group: { id: number; rows: Row[] }) =>
+        ul(list(() => group.rows, (row: Row) => li(a({ onclick: () => { log.push(row.id); } } as unknown as Attrs, row.label)))),
+      )),
+      container,
+    );
+    const anchors = Array.from(container.querySelectorAll("a"));
+    groups = [groups[1]!];
+    update();
+    for (const el of anchors) click(el);
+    // The first group left; the second is still on the page.
+    expect(log).toEqual([10, 11]);
+  });
+
+  it("releases handlers of a list inside a when() block of a template row", () => {
+    const log: number[] = [];
+    const outer = [{ id: 0, open: true, rows: makeRows(2) }, { id: 1, open: true, rows: makeRows(2, 10) }];
+    render(
+      div(list(() => outer, (item: { id: number; open: boolean; rows: Row[] }) =>
+        div(when(() => item.open, ul(list(() => item.rows, (row: Row) => li(a({ onclick: () => { log.push(row.id); } } as unknown as Attrs, row.label)))))),
+      )),
+      container,
+    );
+    const anchors = Array.from(container.querySelectorAll("a"));
+    outer[0]!.open = false;
+    update();
+    for (const el of anchors) click(el);
+    expect(log).toEqual([10, 11]);
+    // …and when the outer row itself leaves.
+    log.length = 0;
+    outer.pop();
+    update();
+    for (const el of anchors) click(el);
+    expect(log).toEqual([]);
+  });
+
+  it("leaves a list's rows alone when a sibling subtree is removed", () => {
+    const log: number[] = [];
+    const rows = makeRows(2);
+    let open = true;
+    render(
+      div(when(() => open, p("gone")), ul(list(() => rows, (row: Row) => li(a({ onclick: () => { log.push(row.id); } } as unknown as Attrs, row.label)))),
+      ),
+      container,
+    );
+    open = false;
+    update();
+    for (const el of Array.from(container.querySelectorAll("a"))) click(el);
+    expect(log).toEqual([0, 1]);
   });
 });
