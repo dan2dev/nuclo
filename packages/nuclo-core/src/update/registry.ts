@@ -39,13 +39,18 @@ export type AttributeResolver = () => unknown;
  * whose <option> does not exist yet): the value is then not cached, so the
  * next update() applies it again.
  */
-export type AttributeApplier = (element: Element, key: string, value: unknown) => boolean | void;
+export type AttributeApplier = (this: AttributeResolverRecord, element: Element, key: string, value: unknown) => boolean | void;
 
 export interface AttributeResolverRecord {
   key: string;
   resolver: AttributeResolver;
   apply: AttributeApplier;
   lastValue: unknown;
+  /**
+   * Reactive style only: the properties last written, in order, as
+   * [name, value, name, value, …]. See applyReactiveStyle().
+   */
+  written: string[] | undefined;
 }
 
 export interface ReactiveElementEntry {

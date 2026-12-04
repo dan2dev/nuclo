@@ -9,7 +9,7 @@ const UNSET_LAST_VALUE = {};
 
 /** A record that has applied nothing yet. Registered by nobody: the caller owns it. */
 export function createAttributeRecord(key: string, resolver: AttributeResolver, apply: AttributeApplier): AttributeResolverRecord {
-  return { key, resolver, apply, lastValue: UNSET_LAST_VALUE };
+  return { key, resolver, apply, lastValue: UNSET_LAST_VALUE, written: undefined };
 }
 
 /** Re-evaluates one record and applies its value when it changed. */
@@ -28,6 +28,7 @@ export function updateAttributeRecord(element: Element, record: AttributeResolve
   if (cacheable && Object.is(nextValue, record.lastValue)) return;
 
   try {
+    // A method call: the applier may keep state on its record (`this`).
     const applied = record.apply(element, record.key, nextValue);
     record.lastValue = cacheable && applied !== false ? nextValue : UNSET_LAST_VALUE;
   } catch (e) {
