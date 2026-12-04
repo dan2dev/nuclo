@@ -25,7 +25,7 @@ interface ClassNameOnlyObject {
 	readonly className: string;
 }
 
-function isClassNameOnlyObject(v: unknown): v is ClassNameOnlyObject {
+export function isClassNameOnlyObject(v: unknown): v is ClassNameOnlyObject {
 	return (
 		isObject(v) &&
 		!isNode(v) &&

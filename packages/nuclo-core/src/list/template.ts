@@ -23,7 +23,9 @@
  * skeleton itself stays listener-free).
  *
  * Reactive attributes (`{ title: () => … }`) are record-owned leaves like
- * reactive text; a static style object is assigned to each clone.
+ * reactive text; a static style object is assigned to each clone. A resolver
+ * returning a css()/cx() result (`() => cx(…)`) is a reactive className leaf
+ * when it is the element's only class source.
  *
  * Any construct outside the supported shape (reactive style, on("mount") /
  * on("destroy") and other arbitrary NodeModFns, nested list()/when(), node
@@ -39,6 +41,7 @@ import { applyAttributes, setAttributeValue } from "../element/attributes";
 import { eventAttributeToProperty, setEventAttribute } from "../element/event-attributes";
 import { assignInlineStyles } from "../element/inline-style";
 import { removeAllListeners } from "../element/events";
+import { isClassNameOnlyObject } from "../element/modifiers";
 import { isNode } from "../shared/type-guards";
 import { cleanupReactiveElement, cleanupReactiveTextNode, reactiveElementsByNode, type AttributeResolverRecord } from "../update/registry";
 import { createAttributeRecord, updateAttributeRecord } from "../update/reactive-attributes";
@@ -48,6 +51,8 @@ export const LEAF_TEXT = 0;
 export const LEAF_CLASSNAME = 1;
 /** A reactive attribute: the `fn` slot holds its AttributeResolverRecord, `last` is unused. */
 export const LEAF_ATTR = 2;
+/** A reactive className whose resolver returns a css()/cx() result. */
+export const LEAF_CLASS_OBJECT = 3;
 
 /** Array slots per leaf in RowLeaves: kind, node, resolver, last value. */
 export const LEAF_STRIDE = 4;
@@ -71,6 +76,8 @@ export const SLOT_REACTIVE_TEXT = 2;
 export const SLOT_CHILD = 3;
 export const SLOT_NULL = 4;
 export const SLOT_EVENT = 5;
+/** A zero-arity modifier returning a css()/cx() result: a reactive className, no node. */
+export const SLOT_CLASS = 6;
 
 export const ATTR_STATIC = 0;
 export const ATTR_EVENT = 1;
@@ -195,6 +202,7 @@ export interface ListTemplate {
 function setsAttribute(slots: readonly TemplateSlot[], key: string) {
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
+    if (slot.kind === SLOT_CLASS && (key === "className" || key === "class")) return true;
     if (slot.kind !== SLOT_ATTRS) continue;
     for (let k = 0; k < slot.keys!.length; k++) {
       if (slot.keys![k].key === key && slot.keys![k].kind !== ATTR_NULL) return true;
@@ -241,6 +249,13 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         }
         if (v == null || (typeof v !== "object" && typeof v !== "function")) {
           slots.push(slot(SLOT_REACTIVE_TEXT));
+          continue;
+        }
+        // A css()/cx() result makes it a reactive className. Templated only
+        // as the element's one class source: next to another className the
+        // normal build merges the two, which a plain assignment cannot.
+        if (isClassNameOnlyObject(v) && !setsAttribute(slots, "className") && !setsAttribute(slots, "class")) {
+          slots.push(slot(SLOT_CLASS));
           continue;
         }
         return null;
@@ -330,7 +345,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     const s = slots[i];
     if (s.kind === SLOT_TEXT || s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CHILD) lastNode = i;
     if (s.kind === SLOT_EVENT) events = true;
-    else if (s.kind === SLOT_REACTIVE_TEXT) leafCount += LEAF_STRIDE;
+    else if (s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CLASS) leafCount += LEAF_STRIDE;
     else if (s.kind === SLOT_CHILD) {
       subtreeEvents ||= s.child!.subtreeEvents;
       pristine ||= s.child!.pristine;
@@ -453,6 +468,10 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
     switch (slot.kind) {
       case SLOT_EVENT:
         tracked = true;
+        break;
+      case SLOT_CLASS:
+        // The first row's resolved class; see ATTR_REACTIVE_CLASSNAME below.
+        skeleton.removeAttribute("class");
         break;
       case SLOT_ATTRS: {
         const specs = slot.keys!;
@@ -634,6 +653,23 @@ export function instantiateTemplate(
         break;
       }
 
+      case SLOT_CLASS: {
+        if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
+        if (getFactoryMods(mod) !== undefined) return false;
+        let v: unknown;
+        try {
+          v = (mod as () => unknown)();
+        } catch {
+          return false;
+        }
+        // Anything else here is another kind of row (reactive text, nothing).
+        if (!isClassNameOnlyObject(v)) return false;
+        const s = v.className;
+        if (s) (el as HTMLElement).className = s;
+        putLeaf(leaves, LEAF_CLASS_OBJECT, el, mod, s);
+        break;
+      }
+
       case SLOT_NULL: {
         if (mod != null) return false;
         break;
@@ -730,6 +766,12 @@ export function adoptTemplateLeaves(
         break;
       }
 
+      case SLOT_CLASS:
+        if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
+        cleanupReactiveElement(el);
+        putLeaf(leaves, LEAF_CLASS_OBJECT, el, mod, (el as HTMLElement).className);
+        break;
+
       case SLOT_NULL:
         if (mod != null) return false;
         break;
@@ -767,7 +809,8 @@ export function flushRowLeaves(leaves: RowLeaves) {
         leaves[i + 3] = s;
       }
     } else {
-      const s = v ? String(v) : "";
+      // Same mapping as the normal build's resolvers for each form.
+      const s = leaves[i] === LEAF_CLASSNAME ? (v ? String(v) : "") : isClassNameOnlyObject(v) ? v.className : "";
       if (s !== leaves[i + 3]) {
         (leaves[i + 1] as HTMLElement).className = s;
         leaves[i + 3] = s;

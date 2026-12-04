@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createListRuntime } from "../../src/list/runtime";
 import { reactiveElementsByNode } from "../../src/update/registry";
 import { update } from "../../src/update/update";
+import { css, cx } from "../../src/style";
 import "../../src/index";
 
 declare const div: ExpandedElementBuilder<"div">;
@@ -233,5 +234,112 @@ describe("ATTR_STYLE — static style objects on template rows", () => {
     );
     expect(runtime.template).toBeTruthy();
     expect(all<HTMLElement>("div").map((el) => `${el.style.order}:${el.title}`)).toEqual(["0:L0", "1:L1", "2:L2"]);
+  });
+});
+
+describe("SLOT_CLASS — css()/cx() resolver modifiers on template rows", () => {
+  it("clones rows, resolves the class per row and follows update()", () => {
+    const rows = makeRows(4);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => div(() => ({ className: row.done ? "on" : "off" }), String(row.id)),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeTruthy();
+    expect(all("div").map((el) => el.className)).toEqual(["on", "off", "on", "off"]);
+    for (const el of all("div")) expect(reactiveElementsByNode.has(el)).toBe(false);
+
+    for (const row of rows) row.done = !row.done;
+    update();
+    expect(all("div").map((el) => el.className)).toEqual(["off", "on", "off", "on"]);
+  });
+
+  it("works with real cx() results, on a nested child too", () => {
+    const base = css({ color: "red" });
+    const active = css({ fontWeight: "bold" });
+    const rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => div(span(() => cx(base, row.done && active), row.label)),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeTruthy();
+    const expected = (row: Row) => cx(base, row.done && active).className;
+    expect(all("span").map((el) => el.className)).toEqual(rows.map(expected));
+
+    rows[1]!.done = true;
+    update();
+    expect(all("span").map((el) => el.className)).toEqual(rows.map(expected));
+  });
+
+  it("does not hand the first row's class to a row that resolves an empty one", () => {
+    const rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => div(() => ({ className: row.id === 0 ? "first" : "" })),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeTruthy();
+    expect(all("div").map((el) => el.hasAttribute("class"))).toEqual([true, false, false]);
+  });
+
+  it("clears the class when a later update() resolves something that is not a class object", () => {
+    const rows = makeRows(2);
+    let plain = false;
+    createListRuntime(() => rows, () => div(() => (plain ? null : { className: "on" })), container as never, 0);
+    expect(all("div").map((el) => el.className)).toEqual(["on", "on"]);
+    plain = true;
+    update();
+    expect(all("div").map((el) => el.className)).toEqual(["", ""]);
+  });
+
+  it("keeps the normal build, and its merge, next to a static className — before or after", () => {
+    const rows = makeRows(3);
+    const before = createListRuntime(
+      () => rows,
+      (row: Row) => div({ className: "base" }, () => ({ className: row.done ? "on" : "" })),
+      container as never,
+      0,
+    );
+    expect(before.template).toBeNull();
+    expect(all("div").map((el) => el.className)).toEqual(["base on", "base", "base on"]);
+
+    container.textContent = "";
+    const after = createListRuntime(
+      () => rows,
+      (row: Row) => span(() => ({ className: row.done ? "on" : "" }), { className: "base" }),
+      container as never,
+      0,
+    );
+    expect(after.template).toBeNull();
+    for (const row of rows) row.done = !row.done;
+    update();
+    expect(all("span").map((el) => el.className)).toEqual(["base", "base on", "base"]);
+  });
+
+  it("keeps the normal build for two class resolvers on one element", () => {
+    const rows = makeRows(2);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => div(() => ({ className: "a" }), () => ({ className: row.done ? "b" : "" })),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeNull();
+  });
+
+  it("falls back when a later row resolves text in the class slot", () => {
+    const rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => div((() => (row.id === 1 ? "text" : { className: "on" })) as () => string),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeNull();
+    expect(all("div").map((el) => `${el.className}|${el.textContent}`)).toEqual(["on|", "|text", "on|"]);
   });
 });
