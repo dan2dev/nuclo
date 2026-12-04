@@ -12,6 +12,9 @@ const WHEN_BUILDER = Symbol("nuclo.when.builder");
 /** realContent(): the item holds something that cannot be made real. */
 const OPAQUE = Symbol("nuclo.when.opaque");
 
+/** Deeper than any tree a render function writes out; a cycle gets here. */
+const MAX_DEPTH = 256;
+
 /** The builder behind a when() modifier, or undefined for anything else. */
 export function getWhenBuilder(fn: unknown): WhenBuilderImpl | undefined {
   return typeof fn === "function" ? (fn as { [WHEN_BUILDER]?: WhenBuilderImpl })[WHEN_BUILDER] : undefined;
@@ -30,7 +33,7 @@ export function getWhenBuilder(fn: unknown): WhenBuilderImpl | undefined {
  * resolvers that may return a class): the template owns that element's
  * attributes and listeners.
  */
-function realContent(item: unknown, strict: boolean): unknown {
+function realContent(item: unknown, strict: boolean, depth: number): unknown {
   if (typeof item !== "function") {
     return strict && item !== null && typeof item === "object" && !isNode(item) ? OPAQUE : item;
   }
@@ -38,7 +41,9 @@ function realContent(item: unknown, strict: boolean): unknown {
   if (mods !== undefined) {
     // A real factory was made outside the row's render: nothing in it is a stub.
     if (!isMetadataOnlyFactory(item)) return item;
-    const real = realItems(mods, false);
+    // A stub the render function kept from an earlier row is recycled under
+    // it, and can end up holding itself.
+    const real = depth < MAX_DEPTH ? realItems(mods, false, depth + 1) : null;
     if (real === null) return OPAQUE;
     const tag = getFactoryTag(item)!;
     return tag.startsWith(SVG_TAG_PREFIX)
@@ -48,17 +53,17 @@ function realContent(item: unknown, strict: boolean): unknown {
   if (isSvgFactory(item)) return item;
   const builder = getWhenBuilder(item);
   if (builder) {
-    const real = builder.realized(strict);
+    const real = depth < MAX_DEPTH ? builder.realized(strict, depth + 1) : null;
     return real === null ? OPAQUE : real === builder ? item : createWhenBuilderFunction(real);
   }
   return !strict && (item.length === 0 || isEventModifier(item)) ? item : OPAQUE;
 }
 
 /** realContent() over a list: the same array when nothing changed, null when any item is opaque. */
-function realItems<T>(items: ReadonlyArray<T>, strict: boolean): ReadonlyArray<T> | null {
+function realItems<T>(items: ReadonlyArray<T>, strict: boolean, depth: number): ReadonlyArray<T> | null {
   let real: T[] | null = null;
   for (let i = 0; i < items.length; i++) {
-    const item = realContent(items[i], strict);
+    const item = realContent(items[i], strict, depth);
     if (item === OPAQUE) return null;
     if (item !== items[i]) (real ??= items.slice())[i] = item as T;
   }
@@ -109,15 +114,15 @@ class WhenBuilderImpl<TTagName extends ElementTagName = ElementTagName> {
    * This builder with real factories for content (see realContent()): itself
    * when its content already is, null when it cannot be made so.
    */
-  realized(strict: boolean): WhenBuilderImpl<TTagName> | null {
+  realized(strict: boolean, depth = 0): WhenBuilderImpl<TTagName> | null {
     let groups: WhenGroup<TTagName>[] | null = null;
     for (let i = 0; i < this.groups.length; i++) {
       const group = this.groups[i];
-      const content = realItems(group.content, strict);
+      const content = realItems(group.content, strict, depth);
       if (content === null) return null;
       if (content !== group.content) (groups ??= this.groups.slice())[i] = { condition: group.condition, content };
     }
-    const elseContent = realItems(this.elseContent, strict);
+    const elseContent = realItems(this.elseContent, strict, depth);
     if (elseContent === null) return null;
     return groups === null && elseContent === this.elseContent ? this : new WhenBuilderImpl(groups ?? this.groups, elseContent);
   }

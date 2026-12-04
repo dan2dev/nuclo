@@ -8,6 +8,8 @@
  * API surface or enumerable properties.
  */
 
+import { logError } from "../shared/errors";
+
 export const FACTORY_TAG = Symbol("nuclo.factory.tag");
 export const FACTORY_MODS = Symbol("nuclo.factory.mods");
 /**
@@ -38,19 +40,45 @@ let metadataOnlyFactoryDepth = 0;
 /**
  * Metadata-only factories (list() template rows past the first) are read
  * once, via getFactoryTag/getFactoryMods, during the same synchronous render
- * pass that created them, and are never invoked or retained afterward — so a
- * small pool of stub functions can be reused across rows instead of
- * allocating a fresh closure per tag-builder call. Each row checkpoints the
- * pool before rendering and releases its metadata after consumption, including
- * on failure. Nested renders use later slots so they cannot overwrite an
- * outer row's still-live factory tree.
+ * pass that created them — so a small pool of stub functions can be reused
+ * across rows instead of allocating a fresh closure per tag-builder call.
+ * Each row checkpoints the pool before rendering and releases its metadata
+ * after consumption, including on failure. Nested renders use later slots so
+ * they cannot overwrite an outer row's still-live factory tree.
+ *
+ * That holds while the row's render function only passes its factories on.
+ * One that calls a factory wants the element itself: the stub counts the
+ * call, and list() builds the row again with real factories. One that keeps
+ * a factory (a cache filled from inside the render function) keeps a stub
+ * that is recycled under it — nothing can make that one real again, so it is
+ * reported when it is used.
  */
 const metadataOnlyStubPool: Array<() => null> = [];
 let metadataOnlyPoolIndex = 0;
+let metadataOnlyInvocations = 0;
+let reportedKeptStub = false;
+
+/** How many times a metadata-only factory has been called instead of read. */
+export function getMetadataOnlyInvocations() {
+  return metadataOnlyInvocations;
+}
+
+function invokedMetadataOnlyFactory() {
+  metadataOnlyInvocations++;
+  if (metadataOnlyFactoryDepth === 0 && !reportedKeptStub) {
+    reportedKeptStub = true;
+    logError(
+      "an element factory created inside a list() row's render function was kept and used after its row was built; " +
+      "it renders nothing. Create factories that are reused (cached icons, shared children) outside the render function.",
+    );
+  }
+  return null;
+}
 
 export function acquireMetadataOnlyFactory(): () => null {
   if (metadataOnlyPoolIndex >= metadataOnlyStubPool.length) {
-    const stub = () => null;
+    // One function object per slot: each carries its own tag and modifiers.
+    const stub = () => invokedMetadataOnlyFactory();
     (stub as { [METADATA_ONLY]?: boolean })[METADATA_ONLY] = true;
     metadataOnlyStubPool.push(stub);
   }

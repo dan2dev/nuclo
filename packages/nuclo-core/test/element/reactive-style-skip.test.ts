@@ -115,3 +115,38 @@ describe("reactive style — unchanged passes write nothing", () => {
     expect(els.map((el) => el.style.color)).toEqual(["green", "blue", "green"]);
   });
 });
+
+describe("reactive style — a static style written over it", () => {
+  declare const when: (condition: () => boolean, ...content: unknown[]) => { else: (...content: unknown[]) => unknown };
+  const el = div as unknown as (...mods: unknown[]) => never;
+
+  it("is written again after an attribute object that follows it", () => {
+    render(el({ style: () => ({ color: "red" }) }, { style: { color: "blue" } }), container);
+    expect(first().style.color).toBe("blue");
+    update();
+    expect(first().style.color).toBe("red");
+  });
+
+  it("is written again after a when() block styles its host, on opening and on closing", () => {
+    const state = { open: false };
+    render(el({ style: () => ({ display: "flex" }) }, when(() => state.open, { style: { display: "none" } })), container);
+    expect(first().style.display).toBe("flex");
+    state.open = true;
+    update();
+    // The block wrote "none" in this pass, after the reactive style had its turn.
+    update();
+    expect(first().style.display).toBe("flex");
+    state.open = false;
+    update();
+    update();
+    expect(first().style.display).toBe("flex");
+  });
+
+  it("still skips when the static style was applied before it", () => {
+    render(el({ style: { color: "blue" } }, { style: () => ({ color: "red" }) }), container);
+    expect(first().style.color).toBe("red");
+    first().style.color = "green";
+    update();
+    expect(first().style.color).toBe("green");
+  });
+});

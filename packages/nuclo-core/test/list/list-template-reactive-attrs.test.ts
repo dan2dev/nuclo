@@ -30,6 +30,9 @@ interface Row {
 const makeRows = (n: number): Row[] => Array.from({ length: n }, (_, id) => ({ id, label: `L${id}`, done: id % 2 === 0 }));
 
 let container: HTMLElement;
+/** The values the same rows get built one by one outside a list: the normal path. */
+const built = <T>(render: (row: T) => unknown, rows: T[]) =>
+  rows.map((row) => (render(row) as (parent: Element, index: number) => HTMLInputElement | HTMLSelectElement)(document.createElement("div"), 0).value);
 const all = <T extends Element>(selector: string): T[] => Array.from(container.querySelectorAll<T>(selector));
 
 beforeEach(() => {
@@ -159,16 +162,79 @@ describe("ATTR_REACTIVE — reactive attributes on template rows", () => {
     expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(["150", "180", "20"]);
   });
 
-  it("keeps the normal build when an <input>'s reactive value comes before them", () => {
+  it("writes an <input>'s value after its object's other keys, wherever it is listed", () => {
+    // What applyAttributes() does: the value is sanitized against the row's
+    // own type and bounds, not the skeleton's or the defaults.
+    const rows = [{ v: 150, max: 200 }, { v: 180, max: 300 }, { v: 450, max: 400 }];
+    type R = (typeof rows)[number];
+    const renders: ((row: R) => ExpandedElement<"input">)[] = [
+      (row) => input({ value: () => row.v, type: "range", max: 200 }),
+      (row) => input({ value: row.v, type: "range", max: row.max }),
+      (row) => input({ value: row.v, max: () => row.max, type: "range" }),
+      (row) => input({ type: "range" }, { value: () => row.v, max: () => row.max }),
+      (row) => input({ max: () => row.max }, { value: "50", min: row.max - 140, type: "range" }),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render, container as never, 0);
+      expect(runtime.template).toBeTruthy();
+      expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(built(render, rows));
+    }
+  });
+
+  it("keeps the normal build when a later object shapes an <input>'s value", () => {
     const rows = [{ v: 150 }, { v: 180 }];
-    const runtime = createListRuntime(
-      () => rows,
-      (row: { v: number }) => input({ value: () => row.v, type: "range", max: 200 }),
-      container as never,
-      0,
-    );
-    expect(runtime.template).toBeNull();
-    expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(["150", "180"]);
+    const renders: ((row: { v: number }) => ExpandedElement<"input">)[] = [
+      (row) => input({ type: "range" }, { value: () => row.v }, { max: 200 }),
+      (row) => input({ type: "range", value: row.v }, { max: 200 }),
+      (row) => input({ value: row.v }, { type: "range" }),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render, container as never, 0);
+      expect(runtime.template).toBeNull();
+      expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(built(render, rows));
+    }
+  });
+
+  it("builds an <input> without a value normally unless its type and bounds are the skeleton's", () => {
+    // A clone keeps the skeleton's value, sanitized against the skeleton's
+    // bounds (a range input defaults to their midpoint).
+    const rows = [{ max: 60 }, { max: 40 }, { max: 200 }];
+    type R = (typeof rows)[number];
+    const cases: [boolean, (row: R) => ExpandedElement<"input">][] = [
+      [false, (row) => input({ max: () => row.max, type: "range" })],
+      [false, (row) => input({ type: "range", max: row.max })],
+      [false, (row) => input({ type: "range" }, { min: () => row.max - 10 })],
+      [false, (row) => input({ type: row.max === 40 ? "text" : "range" })],
+      [true, (row) => input({ type: "range", step: 7, value: null, title: `${row.max}` })],
+      [true, (row) => input({ type: "checkbox", checked: () => row.max > 50 })],
+    ];
+    for (const [templated, render] of cases) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render, container as never, 0);
+      expect(!!runtime.template).toBe(templated);
+      expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(built(render, rows));
+    }
+  });
+
+  it("builds an <input> row normally when its value resolves to nothing under other bounds", () => {
+    type R = { max: number; v: number | null };
+    const rows: R[] = [{ max: 60, v: 10 }, { max: 40, v: 20 }, { max: 200, v: null }, { max: 80, v: 30 }];
+    const bounded = (row: R) => input({ type: "range", max: () => row.max, value: () => row.v });
+    const some = createListRuntime(() => rows.slice(0, 2), bounded, container as never, 0);
+    expect(some.template).toBeTruthy();
+    container.textContent = "";
+    const mixed = createListRuntime(() => rows, bounded, container as never, 0);
+    expect(mixed.template).toBeNull();
+    expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(built(bounded, rows));
+
+    // Same bounds as the skeleton: the skeleton's value is the row's.
+    container.textContent = "";
+    const fixed = (row: R) => input({ type: "range", max: 80, value: () => row.v });
+    const kept = createListRuntime(() => rows, fixed, container as never, 0);
+    expect(kept.template).toBeTruthy();
+    expect(all<HTMLInputElement>("input").map((el) => el.value)).toEqual(built(fixed, rows));
   });
 
   it("still templates an <input> with a reactive value followed only by a handler", () => {
@@ -427,6 +493,38 @@ describe("static className + reactive className on one template element", () => 
     }
   });
 
+  it("keeps the normal build for class beside className in one object", () => {
+    const items: Item[] = [0, 1, 2, 3].map((id) => ({ id, base: `b${id % 2}`, cls: id < 2 ? "x" : "y" }));
+    const renders: Render[] = [
+      (item) => div({ className: item.cls, class: item.base }),
+      (item) => div({ class: item.base, className: item.cls }),
+      (item) => div({ class: item.base, className: () => item.cls }),
+      (item) => div({ class: "", className: item.base }),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => items, render, container as never, 0);
+      expect(runtime.template).toBeNull();
+      expect(listed()).toEqual(reference(render, items));
+    }
+  });
+
+  it("keeps the first row reactive when it turns out not to fit the template", () => {
+    // The static className names no class, which is only found out after the
+    // row's other leaves were taken out of the registries.
+    const items: Item[] = [0, 1, 2].map((id) => ({ id, base: " ", cls: "on" }));
+    const render: Render = (item) =>
+      div({ title: () => item.cls, style: () => ({ color: item.cls === "on" ? "red" : "blue" }) }, () => item.cls, { className: item.base }, { className: () => item.cls });
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeNull();
+    expect(listed()).toEqual(reference(render, items));
+    for (const item of items) item.cls = "off";
+    update();
+    expect(all<HTMLElement>("div").map((el) => [el.title, el.style.color, el.textContent, el.className])).toEqual(
+      items.map(() => ["off", "blue", "off", "off"]),
+    );
+  });
+
   it("keeps the normal build for any other mix of class sources", () => {
     const item: Item = { id: 0, base: "base", cls: "on" };
     const fn = () => item.cls;
@@ -590,5 +688,104 @@ describe("ATTR_REACTIVE — style resolvers on template rows", () => {
     const runtime = createListRuntime(() => items, render, container as never, 0);
     expect(runtime.template).toBeNull();
     expect(listed()).toEqual(reference(render, items));
+  });
+});
+
+describe("attributes a clone cannot replay key by key", () => {
+  type Build = (parent: Element, index: number) => Element;
+  const html = (render: (row: Row) => unknown, rows: Row[]) =>
+    rows.map((row, index) => (render(row) as Build)(document.createElement("div"), index).outerHTML);
+  const listed = () => Array.from(container.children, (el) => el.outerHTML);
+  const b = (globalThis as unknown as Record<string, (...mods: unknown[]) => unknown>);
+
+  it("writes a getter-only property as an attribute, like the normal build", () => {
+    const rows = makeRows(3);
+    const renders: ((row: Row) => unknown)[] = [
+      (row) => b.button!({ form: "f1" }, row.label),
+      (row) => b.button!({ form: `f${row.id}` }, row.label),
+      (row) => b.input!({ list: `dl${row.id}` }),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render as never, container as never, 0);
+      expect(runtime.template).toBeTruthy();
+      expect(listed()).toEqual(html(render, rows));
+    }
+  });
+
+  it("falls back to the attribute when a setter refuses a row's value", () => {
+    const rows = makeRows(3);
+    const render = (row: Row) => b.input!({ maxLength: row.id === 1 ? -5 : 10 });
+    const runtime = createListRuntime(() => rows, render as never, container as never, 0);
+    expect(runtime.template).toBeTruthy();
+    expect(listed()).toEqual(html(render, rows));
+  });
+
+  it("applies a <select>'s value once the row's own options are in place", () => {
+    const rows = makeRows(3);
+    const opt = b.option!;
+    const renders: ((row: Row) => unknown)[] = [
+      (row) => select({ value: `b${row.id}` }, opt({ value: () => `a${row.id}` }, "A"), opt({ value: () => `b${row.id}` }, "B")),
+      (row) => select({ value: `b${row.id}` }, opt({ value: `a${row.id}` }, "A"), opt({ value: `b${row.id}` }, "B")),
+      (row) => select({ value: "b" }, b.optgroup!(when(() => true, opt({ value: "a" }, "A"), opt({ value: "b" }, "B")))),
+      // No option carries it: the default selection stays, as in the normal build.
+      (row) => select({ value: row.id === 1 ? "zz" : "b" }, opt({ value: "a" }, "A"), opt({ value: "b" }, "B")),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render as never, container as never, 0);
+      expect(runtime.template).toBeTruthy();
+      expect(all<HTMLSelectElement>("select").map((el) => el.selectedIndex)).toEqual(
+        rows.map((row) => ((render(row) as Build)(document.createElement("div"), 0) as HTMLSelectElement).selectedIndex),
+      );
+    }
+  });
+
+  it("keeps the normal build for a <select>'s selectedIndex", () => {
+    const rows = makeRows(2);
+    for (const index of [1, () => 1]) {
+      container.textContent = "";
+      const render = () => select({ selectedIndex: index } as never, option("A"), option("B"));
+      const runtime = createListRuntime(() => rows, render, container as never, 0);
+      expect(runtime.template).toBeNull();
+      // Written before the options exist: the first one stays selected.
+      expect(all<HTMLSelectElement>("select").map((el) => el.selectedIndex)).toEqual([0, 0]);
+    }
+  });
+
+  it("keeps the normal build when a property that replaces the children comes with children", () => {
+    const rows = makeRows(3);
+    const renders: ((row: Row) => unknown)[] = [
+      (row) => b.li!({ innerHTML: () => `<i>${row.label}</i>` }, "tail"),
+      (row) => b.li!({ innerHTML: `<i>${row.label}</i>` }, "tail"),
+      (row) => b.li!({ textContent: row.label }, span("tail")),
+      (row) => b.li!({ textContent: row.label }, when(() => row.done, span("tail"))),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render as never, container as never, 0);
+      expect(runtime.template).toBeNull();
+      expect(listed()).toEqual(html(render, rows));
+    }
+    // On its own it is a plain attribute.
+    container.textContent = "";
+    const alone = (row: Row) => b.li!({ textContent: row.label });
+    expect(createListRuntime(() => rows, alone as never, container as never, 0).template).toBeTruthy();
+    expect(listed()).toEqual(html(alone, rows));
+  });
+
+  it("keeps the normal build for two spellings of one attribute", () => {
+    const rows = makeRows(3);
+    const renders: ((row: Row) => unknown)[] = [
+      (row) => b.label!({ htmlFor: "a" }, { for: `b${row.id}` }),
+      (row) => b.label!({ for: `b${row.id}`, htmlFor: "a" }),
+      (row) => b.label!({ htmlFor: `a${row.id}` }, { htmlFor: "b" }),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = createListRuntime(() => rows, render as never, container as never, 0);
+      expect(runtime.template).toBeNull();
+      expect(listed()).toEqual(html(render, rows));
+    }
   });
 });

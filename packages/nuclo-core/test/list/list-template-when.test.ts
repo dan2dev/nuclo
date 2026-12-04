@@ -259,3 +259,60 @@ describe("SLOT_WHEN — content the template cannot vouch for keeps the normal b
     expect(unbranched(listed())).toEqual(unbranched(reference(render)));
   });
 });
+
+describe("render functions that do more than pass their factories on", () => {
+  it("builds rows normally once the render function calls a factory", () => {
+    // Rows past the first are rendered with metadata-only factories, which
+    // have no element to give.
+    const renders: Render[] = [
+      (item) => li(when(() => item.on, (b(item.label) as Build)(document.createElement("i"), 0)), "t"),
+      (item) => li(when(() => item.on, span((b(item.label) as Build)(document.createElement("i"), 0))), "t"),
+      (item) => li(item.id > 0 ? (b(item.label) as Build)(document.createElement("i"), 0) : null, "t"),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      const runtime = mount(render);
+      expect(runtime.template).toBeNull();
+      expect(listed()).toEqual(reference(render));
+      for (const item of items) item.on = !item.on;
+      update();
+      expect(unbranched(listed())).toEqual(unbranched(reference(render)));
+    }
+  });
+
+  it("builds rows normally when the render function works on the element it built", () => {
+    const render: Render = (item) => {
+      const inner = (b(item.label) as Build)(document.createElement("i"), 0);
+      inner.setAttribute("data-id", `${item.id}`);
+      return li(when(() => true, inner));
+    };
+    const runtime = mount(render);
+    expect(runtime.template).toBeNull();
+    expect(rows().map((row) => row.querySelector("b")?.getAttribute("data-id"))).toEqual(["0", "1", "2", "3", "4"]);
+  });
+
+  it("still throws what the render function itself throws", () => {
+    const render: Render = (item) => {
+      if (item.id === 2) throw new Error("boom");
+      return li(when(() => item.on, b(item.label)), "t");
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => mount(render)).toThrow("boom");
+    errors.mockRestore();
+  });
+
+  it("reports a factory kept from one row's render and used in another, without overflowing", () => {
+    // A cache filled from inside the render function holds a recycled stub:
+    // nothing can build from it. It must not take the list down with it.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cache = new Map<string, unknown>();
+    const icon = (kind: string) => cache.get(kind) ?? (cache.set(kind, b(kind)), cache.get(kind));
+    const render: Render = (item) => li(when(() => true, icon(item.id === 0 ? "x" : "y")), "t");
+    expect(() => mount(render)).not.toThrow();
+    expect(rows()).toHaveLength(5);
+    expect(rows()[0]!.querySelector("b")?.textContent).toBe("x");
+    expect(rows()[1]!.querySelector("b")?.textContent).toBe("y");
+    expect(errors.mock.calls.some((call) => String(call[0]).includes("kept and used after its row was built"))).toBe(true);
+    errors.mockRestore();
+  });
+});

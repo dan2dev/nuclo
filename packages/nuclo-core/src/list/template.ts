@@ -35,8 +35,10 @@
  *
  * Any construct outside the supported shape (on("mount") /
  * on("destroy") and other arbitrary NodeModFns, nested list(), node
- * children, text resolvers returning non-primitives, the same attribute key
- * set by two attribute objects of one element, SVG) bails to the normal build path —
+ * children, text resolvers returning non-primitives, the same attribute
+ * set twice on one element, an <input> whose value a later object shapes or
+ * that has none under reactive bounds, a property that replaces the children
+ * next to children, SVG) bails to the normal build path —
  * the template is per-list state, so unsupported lists simply never activate
  * it. A per-row shape mismatch (heterogeneous render output) deactivates the
  * template for that list and rebuilds the row normally.
@@ -106,6 +108,15 @@ export const ATTR_REACTIVE_CLASSNAME = 2;
 export const ATTR_NULL = 3;
 export const ATTR_REACTIVE = 4;
 export const ATTR_STYLE = 5;
+/** A static attribute every row must give the first row's value (see settleInput()). */
+export const ATTR_FIXED = 6;
+/** An <input>'s static value: every row writes it, after the object's other keys. */
+export const ATTR_INPUT_VALUE = 7;
+/** A <select>'s static value: applied once the row's options are patched, as the element factory does. */
+export const ATTR_SELECT_VALUE = 8;
+
+/** Kinds whose row value is a plain attribute value (what buildStaticRow() applies). */
+const isStaticKind = (kind: number) => kind === ATTR_STATIC || kind >= ATTR_FIXED;
 
 export interface AttrSpec {
   key: string;
@@ -233,24 +244,96 @@ export interface ListTemplate {
   skeleton: Element;
 }
 
-const isClassKey = (key: string) => key === "className" || key === "class";
+/** The attribute a key writes: two spellings of one attribute clash like one key set twice. */
+const attributeOf = (key: string) => (key === "className" ? "class" : key === "htmlFor" ? "for" : key);
 
-/**
- * True when an earlier attribute object of the same element already sets
- * `key`. `class` and `className` are one attribute.
- */
-function setsAttribute(slots: readonly TemplateSlot[], key: string) {
-  const classKey = isClassKey(key);
-  for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
-    if (slot.kind === SLOT_CLASS && classKey) return true;
-    if (slot.kind !== SLOT_ATTRS) continue;
-    for (let k = 0; k < slot.keys!.length; k++) {
-      const spec = slot.keys![k];
-      if (spec.kind !== ATTR_NULL && (spec.key === key || (classKey && isClassKey(spec.key)))) return true;
-    }
+/** True when one of `specs` sets the attribute `name`. */
+function specsSet(specs: readonly AttrSpec[], name: string) {
+  for (let k = 0; k < specs.length; k++) {
+    if (specs[k].kind !== ATTR_NULL && attributeOf(specs[k].key) === name) return true;
   }
   return false;
+}
+
+/** True when an earlier attribute object of the same element already sets `key`'s attribute. */
+function setsAttribute(slots: readonly TemplateSlot[], key: string) {
+  const name = attributeOf(key);
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (slot.kind === SLOT_CLASS && name === "class") return true;
+    if (slot.kind === SLOT_ATTRS && specsSet(slot.keys!, name)) return true;
+  }
+  return false;
+}
+
+/** Properties that replace the element's children when written. */
+const replacesChildren = (key: string) => key === "innerHTML" || key === "textContent" || key === "innerText" || key === "outerHTML" || key === "outerText";
+
+/** False for a getter-only property (`form`, `list`): the normal build falls back to the attribute. */
+function isWritable(target: object, key: string) {
+  for (let o: object | null = target; o !== null; o = Object.getPrototypeOf(o) as object | null) {
+    const d = Object.getOwnPropertyDescriptor(o, key);
+    if (d) return d.set !== undefined || d.writable === true;
+  }
+  return false;
+}
+
+/** What an <input> sanitizes its value against. */
+const shapesInputValue = (key: string) => key === "type" || key === "min" || key === "max" || key === "step";
+
+/**
+ * An <input>'s value depends on the order it and its type/min/max/step were
+ * written in (a range input clamps to its bounds and defaults to their
+ * midpoint), and a clone starts from the skeleton's. Two ways a clone still
+ * ends where the normal build does, which this arranges or returns false:
+ *
+ *  - the row writes its value after everything that shapes it. applyAttributes()
+ *    writes `value` after its object's other keys, so the spec moves last;
+ *    a shaping key in a later object would come after it.
+ *  - the row writes no value, and nothing that shapes it differs from the
+ *    skeleton's: those keys are ATTR_FIXED.
+ */
+function settleInput(slots: readonly TemplateSlot[]) {
+  let valued = false;
+  for (const slot of slots) {
+    if (slot.kind !== SLOT_ATTRS) continue;
+    const specs = slot.keys!;
+    if (valued && specs.some((spec) => spec.kind !== ATTR_NULL && shapesInputValue(spec.key))) return false;
+    const at = specs.findIndex((spec) => spec.key === "value" && spec.kind !== ATTR_NULL);
+    if (at < 0) continue;
+    const value = specs.splice(at, 1)[0];
+    // Written by every row, whatever the clone holds: what shapes it may
+    // have changed underneath, and not every DOM sanitizes again for that.
+    if (value.kind === ATTR_STATIC) value.kind = ATTR_INPUT_VALUE;
+    specs.push(value);
+    valued = true;
+  }
+  if (valued) return true;
+  for (const slot of slots) {
+    if (slot.kind !== SLOT_ATTRS) continue;
+    for (const spec of slot.keys!) {
+      if (!shapesInputValue(spec.key)) continue;
+      if (spec.kind === ATTR_REACTIVE) return false;
+      if (spec.kind === ATTR_STATIC) spec.kind = ATTR_FIXED;
+    }
+  }
+  return true;
+}
+
+/**
+ * True when everything shaping this <input> row's value is what the skeleton
+ * was built with: a row whose value resolver wrote nothing may then keep the
+ * skeleton's value.
+ */
+function keepsSkeletonValue(slots: readonly TemplateSlot[], mods: readonly unknown[]) {
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i].kind !== SLOT_ATTRS) continue;
+    for (const spec of slots[i].keys!) {
+      if (spec.kind === ATTR_NULL || !shapesInputValue(spec.key)) continue;
+      if (spec.kind !== ATTR_STATIC || (mods[i] as Record<string, unknown>)[spec.key] !== spec.value) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -282,6 +365,7 @@ function staticClassSlot(slots: readonly TemplateSlot[]) {
 export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateNode | null {
   const slots: TemplateSlot[] = [];
   let classBase = -1;
+  let replaces = false;
 
   for (let i = 0; i < mods.length; i++) {
     const mod = mods[i];
@@ -358,6 +442,12 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         // plain "last one wins" attribute): patching a clone slot by slot
         // can't replay that — a later slot whose value equals its first-row
         // value is skipped, leaving an earlier slot's row value in place.
+        // Its other spelling in this same object (`class` beside `className`)
+        // is that clash too.
+        if (specsSet(specs, attributeOf(key))) return null;
+        // Applied before the options exist, the normal build's has no effect.
+        if (key === "selectedIndex" && tag === "select") return null;
+        if (replacesChildren(key)) replaces = true;
         if (setsAttribute(slots, key)) {
           // The exception: a reactive className after the element's one
           // static className. Each row merges them from its own values.
@@ -409,9 +499,8 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
           return null;
         }
         if (vt === "object") return null;
-        specs.push({ key, kind: ATTR_STATIC, prop: false, cloned: false, value: v });
+        specs.push({ key, kind: key === "value" && tag === "select" ? ATTR_SELECT_VALUE : ATTR_STATIC, prop: false, cloned: false, value: v });
       }
-      if (tag === "input" && !keepsValueLast(specs)) return null;
       slots.push(slot(SLOT_ATTRS, specs));
       continue;
     }
@@ -419,6 +508,8 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     // string | number | boolean → static text child
     slots.push(slot(SLOT_TEXT));
   }
+
+  if (tag === "input" && !settleInput(slots)) return null;
 
   let events = false;
   let subtreeEvents = false;
@@ -458,25 +549,11 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
       }
     }
   }
+  // A clone's children would be patched, then thrown away by the write (or
+  // the other way around): only the normal build applies both in order.
+  if (replaces && produced > 0) return null;
   // `tracked` starts conservative; prepareSkeleton() narrows it.
   return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine, blocks, classBase };
-}
-
-/**
- * An <input> sanitizes its value against type/min/max/step as they stand when
- * it is written, so the normal build applies `value` after its object's other
- * keys. A clone applies in key order: that only matches while nothing after
- * `value` is applied per row — a reactive attribute, or anything at all once
- * the value itself is reactive.
- */
-function keepsValueLast(specs: readonly AttrSpec[]) {
-  let value: AttrSpec | undefined;
-  for (let k = 0; k < specs.length; k++) {
-    const spec = specs[k];
-    if (spec.key === "value") value = spec;
-    else if (value && (spec.kind === ATTR_REACTIVE || (value.kind === ATTR_REACTIVE && spec.kind === ATTR_STATIC))) return false;
-  }
-  return true;
 }
 
 /**
@@ -493,7 +570,7 @@ export function buildStaticRow(tmpl: TemplateNode, mods: readonly unknown[]): El
       case SLOT_ATTRS: {
         const attrs = mods[i] as Record<string, unknown>;
         const statics: Record<string, unknown> = {};
-        for (const spec of slot.keys!) if (spec.kind === ATTR_STATIC) statics[spec.key] = attrs[spec.key];
+        for (const spec of slot.keys!) if (isStaticKind(spec.kind)) statics[spec.key] = attrs[spec.key];
         applyAttributes(el as unknown as ExpandedElement, statics);
         break;
       }
@@ -620,7 +697,7 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
             else if (spec.key === spec.value) return false;
             else tracked = true;
           } else if (spec.kind === ATTR_STATIC) {
-            spec.prop = spec.key in skeleton;
+            spec.prop = spec.key in skeleton && isWritable(skeleton, spec.key);
             spec.cloned = spec.prop
               ? (skeleton as unknown as Record<string, unknown>)[spec.key] === spec.value
               : skeleton.getAttribute(spec.key) === String(spec.value);
@@ -731,6 +808,7 @@ export function instantiateTemplate(
   if (mods.length !== slots.length) return false;
   const lastNode = tmpl.lastNode;
   let child: Node | null = lastNode < 0 ? null : el.firstChild;
+  let selectValue: unknown;
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
@@ -753,11 +831,34 @@ export function instantiateTemplate(
               if (v === spec.value && spec.cloned) break;
               if (spec.prop) {
                 const target = el as unknown as Record<string, unknown>;
-                if (target[spec.key] !== v) target[spec.key] = v;
+                if (target[spec.key] !== v) {
+                  // A setter may refuse the value; the normal build then
+                  // writes the attribute (setAttributeValue()).
+                  try {
+                    target[spec.key] = v;
+                  } catch {
+                    el.setAttribute(spec.key, String(v));
+                  }
+                }
               } else {
                 const s = String(v);
                 if (el.getAttribute(spec.key) !== s) el.setAttribute(spec.key, s);
               }
+              break;
+            }
+            case ATTR_INPUT_VALUE: {
+              if (v == null || typeof v === "object" || typeof v === "function") return false;
+              (el as HTMLInputElement).value = v as string;
+              break;
+            }
+            case ATTR_SELECT_VALUE: {
+              if (v == null || typeof v === "object" || typeof v === "function") return false;
+              selectValue = v;
+              break;
+            }
+            case ATTR_FIXED: {
+              // The clone has it; another value is another row shape.
+              if (v !== spec.value) return false;
               break;
             }
             case ATTR_EVENT: {
@@ -797,6 +898,8 @@ export function instantiateTemplate(
               // row instead of the global registry.
               const record = createAttributeRecord(spec.key, v as () => unknown, spec.key === "style" ? applyReactiveStyle : setAttributeValue);
               updateAttributeRecord(el, record);
+              // An <input> value that wrote nothing (null, or its resolver threw).
+              if (spec.key === "value" && tmpl.tag === "input" && (record.lastValue == null || typeof record.lastValue === "object") && !keepsSkeletonValue(slots, mods)) return false;
               putLeaf(leaves, LEAF_ATTR, el, record, "");
               break;
             }
@@ -899,6 +1002,8 @@ export function instantiateTemplate(
       }
     }
   }
+  // The options are this row's own only now (see retrySelectValue()).
+  if (selectValue !== undefined) setAttributeValue(el, "value", selectValue);
   return true;
 }
 
@@ -932,12 +1037,14 @@ export function adoptTemplateLeaves(
         if (mod == null || typeof mod !== "object") return false;
         const attrs = mod as Record<string, unknown>;
         const specs = slot.keys!;
-        let k = 0;
-        for (const key in attrs) {
-          if (k >= specs.length) return false;
+        let attrCount = 0;
+        for (const _k in attrs) attrCount++;
+        if (attrCount !== specs.length) return false;
+        // By key, like instantiateTemplate(): specs are not always in key order.
+        for (let k = 0; k < specs.length; k++) {
           const spec = specs[k];
-          if (spec.key !== key) return false;
-          k++;
+          const key = spec.key;
+          if (!(key in attrs)) return false;
           const v = attrs[key];
           if (spec.kind === ATTR_REACTIVE_CLASSNAME) {
             if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
@@ -956,7 +1063,6 @@ export function adoptTemplateLeaves(
             putLeaf(leaves, LEAF_ATTR, el, record, "");
           }
         }
-        if (k !== specs.length) return false;
         break;
       }
 

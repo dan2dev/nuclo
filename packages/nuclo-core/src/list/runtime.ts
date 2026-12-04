@@ -18,7 +18,7 @@ import { isHydrating, isSerializing, claimMarkerPair, peekChild, setCursor, runF
 import type { ListRuntime, ListItemRecord } from "./types";
 import { all, membersOf, track, LIST_KIND, type UpdateScope } from "../update/scope";
 import { isBrowser } from "../shared/environment";
-import { getFactoryMods, getFactoryTag, withMetadataOnlyFactories, getMetadataOnlyFactoryCheckpoint, releaseMetadataOnlyFactories } from "../element/factory-meta";
+import { getFactoryMods, getFactoryTag, withMetadataOnlyFactories, getMetadataOnlyInvocations, getMetadataOnlyFactoryCheckpoint, releaseMetadataOnlyFactories } from "../element/factory-meta";
 import { analyzeFactory, buildStaticRow, prepareSkeleton, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
 import { mountQueueMark, cancelMountsSince } from "../element/lifecycle";
 import { isViewAnchor } from "../region/runtime";
@@ -121,9 +121,25 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
   // Row-template fast path: rows from the same render function share their
   // structure, so after analyzing the first row every following row is a
   // skeleton clone + leaf patch instead of a full per-element build.
-  const result = template && canUseTemplate
-    ? withMetadataOnlyFactories(runtime.renderItem, item, index)
-    : runtime.renderItem(item, index);
+  let result: ReturnType<typeof runtime.renderItem>;
+  if (template && canUseTemplate) {
+    // A render function that calls one of its factories (to pass the element
+    // on, or to work on it) gets nothing from a metadata-only one: the row,
+    // and every row after it, is built with real factories instead.
+    const invoked = getMetadataOnlyInvocations();
+    try {
+      result = withMetadataOnlyFactories(runtime.renderItem, item, index);
+    } catch (error) {
+      // Its own doing only if a call came back empty-handed.
+      if (getMetadataOnlyInvocations() === invoked) throw error;
+    }
+    if (getMetadataOnlyInvocations() !== invoked) {
+      runtime.template = null;
+      return rebuildRowNormally(runtime, item, index);
+    }
+  } else {
+    result = runtime.renderItem(item, index);
+  }
 
   if (template !== null && canUseTemplate) {
     const mods = getFactoryMods(result);
@@ -131,6 +147,7 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
       if (template === undefined) {
         const tag = getFactoryTag(result);
         const tmpl = tag ? analyzeFactory(tag, mods) : null;
+        const mark = mountQueueMark();
         const el = toRowElement(result, runtime.host, index);
         if (tmpl && el) {
           const skeleton = (tmpl.pristine ? buildStaticRow(tmpl, mods) : (el as unknown as Node)).cloneNode(true) as Element;
@@ -148,9 +165,13 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
             restoreLeafCursor(outer);
           }
           if (!adopted) {
+            // A failed adoption may already have taken some of the row's
+            // leaves out of the registries, and nothing would update them:
+            // the row is dropped like an abandoned clone and built again.
+            cancelMountsSince(mark);
             runtime.template = null;
             runtime.lastRenderLeaves = null;
-            return el;
+            return rebuildRowNormally(runtime, item, index);
           }
           runtime.template = { tmpl, skeleton };
           runtime.rowShape = tmpl;
