@@ -134,7 +134,10 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
         const el = toRowElement(result, runtime.host, index);
         if (tmpl && el) {
           const skeleton = (el as unknown as Node).cloneNode(true) as Element;
-          prepareSkeleton(tmpl, skeleton);
+          if (!prepareSkeleton(tmpl, skeleton)) {
+            runtime.template = null;
+            return el;
+          }
           const outer = leafCursor();
           const leaves = openLeaves(tmpl);
           let adopted = false;

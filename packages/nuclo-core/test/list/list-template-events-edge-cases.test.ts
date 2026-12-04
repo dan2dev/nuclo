@@ -438,3 +438,89 @@ describe("SLOT_EVENT — through render()/update()", () => {
     expect(log).toEqual([12, 11, 10, 1, 0]);
   });
 });
+
+/**
+ * Lowercase native handler properties (`onclick`) are rejected by the public
+ * types but accepted from untyped JavaScript, where the normal build treats
+ * them as handlers only when the element has that property. Template rows
+ * must match: such rows are cloned, and every other lowercase `on…` key keeps
+ * the normal build.
+ */
+describe("ATTR_EVENT — lowercase native handler properties", () => {
+  type Attrs = ExpandedElementAttributes<"a">;
+
+  it("clones rows whose handler is a lowercase native property, one handler per row", () => {
+    const log: number[] = [];
+    const rows = makeRows(4);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => tr(td(a({ onclick: () => { log.push(row.id); } } as unknown as Attrs, () => row.label))),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeTruthy();
+    const anchors = Array.from(container.querySelectorAll("a"));
+    expect(anchors.map((el) => el.textContent)).toEqual(["L0", "L1", "L2", "L3"]);
+    for (const el of anchors) click(el);
+    expect(log).toEqual([0, 1, 2, 3]);
+  });
+
+  it("releases lowercase handlers of every row on a bulk clear", () => {
+    const log: number[] = [];
+    let rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => tr(td(a({ onclick: () => { log.push(row.id); } } as unknown as Attrs, row.label))),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeTruthy();
+    const retained = Array.from(container.querySelectorAll("a"));
+    rows = [];
+    sync(runtime);
+    for (const el of retained) {
+      expect(el.onclick).toBeNull();
+      click(el);
+    }
+    expect(log).toEqual([]);
+  });
+
+  it("falls back when a later row has no function in the handler slot", () => {
+    const log: number[] = [];
+    const rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => a({ onclick: row.id === 1 ? null : () => { log.push(row.id); } } as unknown as Attrs, row.label),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeNull();
+    for (const el of Array.from(container.querySelectorAll("a"))) click(el);
+    expect(log).toEqual([0, 2]);
+  });
+
+  it("builds rows normally when a lowercase on… key is not a property of the element", () => {
+    const rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => span({ once: () => row.label } as unknown as ExpandedElementAttributes<"span">, "x"),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeNull();
+    // A reactive attribute, exactly as outside a list.
+    expect(Array.from(container.querySelectorAll("span"), (el) => el.getAttribute("once"))).toEqual(["L0", "L1", "L2"]);
+    rows[1]!.label = "changed";
+    update();
+    expect(container.querySelectorAll("span")[1]!.getAttribute("once")).toBe("changed");
+  });
+
+  it("builds rows normally for onMount in a nested child, and the mount still fires", () => {
+    const mounted: number[] = [];
+    let rows: Row[] = [];
+    render(ul(list(() => rows, (row: Row) => li(span({ onMount: () => { mounted.push(row.id); } }, row.label)))), container);
+    rows = makeRows(3);
+    update();
+    expect(mounted).toEqual([0, 1, 2]);
+  });
+});

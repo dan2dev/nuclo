@@ -265,6 +265,21 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
             specs.push({ key, kind: ATTR_REACTIVE_CLASSNAME, prop: false, cloned: false, value: undefined });
             continue;
           }
+          // A lowercase native handler (`onclick`, from untyped JavaScript) is
+          // an event only when the element has that property — the same test
+          // the normal build makes. There is no element yet: prepareSkeleton()
+          // checks, and rejects the template when it does not (a custom
+          // attribute such as `once`). onMount/onDestroy are camel-cased and
+          // never get here: they bail below.
+          const third = key.charCodeAt(2);
+          if (
+            key.charCodeAt(0) === 111 /* o */
+            && key.charCodeAt(1) === 110 /* n */
+            && !(third >= 65 /* A */ && third <= 90 /* Z */)
+          ) {
+            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, value: key });
+            continue;
+          }
           // Reactive non-className attributes need skeleton scrubbing per
           // key to stay correct — not worth it; normal path handles them.
           return null;
@@ -343,8 +358,11 @@ export function cleanupTemplateRow(tmpl: TemplateNode, el: Element) {
  * One-time skeleton pass: fills each static attr's property-vs-attribute
  * flag and scrubs reactive classNames (the first row may have rendered with
  * row-specific state, e.g. a selected row's "danger" class).
+ *
+ * Returns false when the row cannot be templated after all: a lowercase
+ * `on…` key the element has no property for is not an event handler.
  */
-export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element) {
+export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean {
   const slots = tmpl.slots;
   let child: Node | null = skeleton.firstChild;
   let tracked = false;
@@ -361,6 +379,8 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element) {
           if (spec.kind === ATTR_EVENT) {
             spec.prop = (spec.value as string) in skeleton;
             if (spec.prop) (tmpl.eventProps ??= []).push(spec.value as string);
+            // Only a lowercase key is its own property name (see analyzeFactory).
+            else if (spec.key === spec.value) return false;
             else tracked = true;
           } else if (spec.kind === ATTR_STATIC) {
             spec.prop = spec.key in skeleton;
@@ -383,14 +403,15 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element) {
         child = child && child.nextSibling;
         break;
       case SLOT_CHILD:
-        if (!child) return;
-        prepareSkeleton(slot.child!, child as Element);
+        if (!child) return true;
+        if (!prepareSkeleton(slot.child!, child as Element)) return false;
         child = child.nextSibling;
         break;
       // SLOT_NULL: no node produced
     }
   }
   tmpl.tracked = tracked;
+  return true;
 }
 
 /**
