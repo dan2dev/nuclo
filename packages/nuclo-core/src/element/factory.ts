@@ -9,7 +9,7 @@ import { claimElement, claimChild, cleanupUnclaimedChildren, isHydrating, isForc
 import { removeAllListeners } from "./events";
 import { resetClassNameTracking } from "./class-name";
 import { cleanupReactiveElement } from "../update/registry";
-import { acquireMetadataOnlyFactory, isMetadataOnlyFactoryMode, markSvgFactory, setFactoryMeta, SVG_TAG_PREFIX } from "./factory-meta";
+import { markSvgFactory, setFactoryMeta } from "./factory-meta";
 
 /**
  * Applies modifiers to an element, appending newly produced Nodes while avoiding
@@ -89,18 +89,10 @@ function resetReusedElement(el: Element, force: boolean) {
 /**
  * Creates an element factory for `tagName` with the given modifiers. SVG
  * factories create namespaced elements and stay opaque to the list() template
- * engine (no factory metadata outside metadata-only mode), so rows containing
- * SVG always build through the normal path.
+ * engine (no factory metadata), so rows containing SVG always build through
+ * the normal path.
  */
 export function createElementFactory(tagName: string, modifiers: ReadonlyArray<unknown>, svg: boolean): unknown {
-  if (isMetadataOnlyFactoryMode()) {
-    const stub = acquireMetadataOnlyFactory();
-    // The prefix keeps an SVG stub from matching an HTML slot of the same
-    // tag, and lets when() content be rebuilt in the right namespace.
-    setFactoryMeta(stub, svg ? SVG_TAG_PREFIX + tagName : tagName, modifiers);
-    return stub;
-  }
-
   const factory = function(parent?: Node, index = 0): Element {
     const claimed = parent ? claimElement(parent, tagName) : null;
     if (claimed) {

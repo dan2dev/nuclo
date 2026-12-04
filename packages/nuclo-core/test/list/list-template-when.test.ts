@@ -6,8 +6,7 @@
  * A row with a when() used to send the whole list down the normal build
  * path. The row is now a skeleton clone; its when() block is rendered into
  * the clone, in place, by the normal build — with the content the row's
- * render function gave it, rebuilt out of real factories (rows past the first
- * are rendered with recycled metadata-only stubs).
+ * render function gave it.
  *
  * Rows are compared with the same rows built one by one outside any list.
  */
@@ -95,7 +94,7 @@ describe("SLOT_WHEN — when() blocks on template rows", () => {
     expect(mount(render).template).toBeTruthy();
     expect(container.querySelectorAll("button").length).toBe(0);
 
-    // Long after the rows were read: more rows have gone through the stub pool.
+    // Long after the rows were read: more rows have been rendered since.
     items = items.concat(makeItems(8).slice(5).map((item) => ({ ...item, on: false })));
     update();
     items[3]!.on = true;
@@ -207,7 +206,6 @@ describe("SLOT_WHEN — when() blocks on template rows", () => {
 describe("SLOT_WHEN — content the template cannot vouch for keeps the normal build", () => {
   const OPAQUE: [string, Render][] = [
     ["a list() in the content", (item) => li(when(() => item.on, list(() => [1, 2], (n: number) => b(n))), "t")],
-    ["a list() inside a content element", (item) => li(when(() => item.on, ul(list(() => [1, 2], (n: number) => li(n)))), "t")],
     ["a custom modifier", (item) => li(when(() => item.on, (parent: Element) => { parent.setAttribute("data-x", "1"); return null; }), "t")],
     ["an attribute object for the row", (item) => li(when(() => item.on, { title: "on" }), "t")],
     ["a resolver directly in the content", (item) => li(when(() => item.on, () => item.label), "t")],
@@ -225,17 +223,12 @@ describe("SLOT_WHEN — content the template cannot vouch for keeps the normal b
     });
   }
 
-  it("is decided on the first row when the content at the top of the block shows it", () => {
+  it("is decided on the first row", () => {
     items = makeItems(1);
     for (const [name, render] of OPAQUE) {
-      if (name === "a list() inside a content element") continue;
       container.textContent = "";
       expect(mount(render).template, name).toBeNull();
     }
-    // Inside a content element the first row's factories are real ones,
-    // taken as they are: that one shows on the second row.
-    container.textContent = "";
-    expect(mount(OPAQUE[1]![1]).template).toBeTruthy();
   });
 
   it("is decided again on every row: a later row's content may act on the row", () => {
@@ -245,49 +238,48 @@ describe("SLOT_WHEN — content the template cannot vouch for keeps the normal b
     expect(runtime.template).toBeNull();
     expect(listed()).toEqual(reference(render));
   });
-
-  it("a factory captured by a custom modifier in a later row", () => {
-    // The first row's content is real, so only the second row shows it.
-    const render: Render = (item) => {
-      const badge = b(item.label);
-      return li(when(() => item.on, span((parent: Element, index: number) => (badge as Build)(parent, index))), "t");
-    };
-    const runtime = mount(render);
-    expect(runtime.template).toBeNull();
-    for (const item of items) item.on = true;
-    update();
-    expect(unbranched(listed())).toEqual(unbranched(reference(render)));
-  });
 });
 
 describe("render functions that do more than pass their factories on", () => {
-  it("builds rows normally once the render function calls a factory", () => {
-    // Rows past the first are rendered with metadata-only factories, which
-    // have no element to give.
-    const renders: Render[] = [
-      (item) => li(when(() => item.on, (b(item.label) as Build)(document.createElement("i"), 0)), "t"),
-      (item) => li(when(() => item.on, span((b(item.label) as Build)(document.createElement("i"), 0))), "t"),
-      (item) => li(item.id > 0 ? (b(item.label) as Build)(document.createElement("i"), 0) : null, "t"),
-    ];
-    for (const render of renders) {
-      container.textContent = "";
+  // Every row is rendered with real factories: what a render function builds,
+  // captures or keeps is as good in a clone as in the normal build.
+  const TEMPLATED: [string, Render][] = [
+    ["a list() inside a content element", (item) => li(when(() => item.on, ul(list(() => [1, 2], (n: number) => li(n)))), "t")],
+    ["a factory captured by a custom modifier", (item) => {
+      const badge = b(item.label);
+      return li(when(() => item.on, span((parent: Element, index: number) => (badge as Build)(parent, index))), "t");
+    }],
+    ["an element it built, as a block's content", (item) => li(when(() => item.on, (b(item.label) as Build)(document.createElement("i"), 0)), "t")],
+    ["an element it built, inside a content element", (item) => li(when(() => item.on, span((b(item.label) as Build)(document.createElement("i"), 0))), "t")],
+  ];
+  for (const [name, render] of TEMPLATED) {
+    it(`${name}: rows are clones and match the normal build`, () => {
       const runtime = mount(render);
-      expect(runtime.template).toBeNull();
+      expect(runtime.template).toBeTruthy();
       expect(listed()).toEqual(reference(render));
       for (const item of items) item.on = !item.on;
       update();
       expect(unbranched(listed())).toEqual(unbranched(reference(render)));
-    }
+    });
+  }
+
+  it("builds a row normally, from the same render, when it holds an element the first row did not", () => {
+    let renders = 0;
+    const render: Render = (item) => (renders++, li(item.id > 0 ? (b(item.label) as Build)(document.createElement("i"), 0) : null, "t"));
+    const runtime = mount(render);
+    expect(runtime.template).toBeNull();
+    expect(renders).toBe(items.length);
+    expect(listed()).toEqual(reference(render));
   });
 
-  it("builds rows normally when the render function works on the element it built", () => {
+  it("keeps what the render function did to the element it built", () => {
     const render: Render = (item) => {
       const inner = (b(item.label) as Build)(document.createElement("i"), 0);
       inner.setAttribute("data-id", `${item.id}`);
       return li(when(() => true, inner));
     };
     const runtime = mount(render);
-    expect(runtime.template).toBeNull();
+    expect(runtime.template).toBeTruthy();
     expect(rows().map((row) => row.querySelector("b")?.getAttribute("data-id"))).toEqual(["0", "1", "2", "3", "4"]);
   });
 
@@ -301,18 +293,29 @@ describe("render functions that do more than pass their factories on", () => {
     errors.mockRestore();
   });
 
-  it("reports a factory kept from one row's render and used in another, without overflowing", () => {
-    // A cache filled from inside the render function holds a recycled stub:
-    // nothing can build from it. It must not take the list down with it.
+  it("renders a factory kept from one row's render in every row that uses it", () => {
+    // A cache filled from inside the render function: icons, shared children.
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const cache = new Map<string, unknown>();
     const icon = (kind: string) => cache.get(kind) ?? (cache.set(kind, b(kind)), cache.get(kind));
-    const render: Render = (item) => li(when(() => true, icon(item.id === 0 ? "x" : "y")), "t");
-    expect(() => mount(render)).not.toThrow();
-    expect(rows()).toHaveLength(5);
-    expect(rows()[0]!.querySelector("b")?.textContent).toBe("x");
-    expect(rows()[1]!.querySelector("b")?.textContent).toBe("y");
-    expect(errors.mock.calls.some((call) => String(call[0]).includes("kept and used after its row was built"))).toBe(true);
+    const renders: Render[] = [
+      (item) => li(when(() => true, icon(item.id === 0 ? "x" : "y")), "t"),
+      (item) => li(icon(item.id === 0 ? "x" : "y"), "t"),
+    ];
+    for (const render of renders) {
+      container.textContent = "";
+      cache.clear();
+      const runtime = mount(render);
+      expect(runtime.template).toBeTruthy();
+      expect(rows().map((row) => row.querySelector("b")?.textContent)).toEqual(["x", "y", "y", "y", "y"]);
+      // More rows, long after the kept factory's own row was built.
+      items.push({ id: 9, label: "L9", on: true });
+      update();
+      expect(rows()[5]!.querySelector("b")?.textContent).toBe("y");
+      items.pop();
+      update();
+    }
+    expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
   });
 });

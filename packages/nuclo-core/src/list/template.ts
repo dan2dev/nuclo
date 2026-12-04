@@ -416,9 +416,9 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         slots.push(slot(SLOT_EVENT));
         continue;
       }
-      // A when() block whose content only produces nodes (see realContent()).
+      // A when() block whose content only produces nodes.
       // Not in a <select>: its value waits for options a block may bring.
-      if (tag !== "select" && getWhenBuilder(mod)?.realized(true)) {
+      if (tag !== "select" && getWhenBuilder(mod)?.producesNodes()) {
         slots.push(slot(SLOT_WHEN));
         continue;
       }
@@ -958,11 +958,10 @@ export function instantiateTemplate(
       }
 
       case SLOT_WHEN: {
-        // The row's own block, content rebuilt out of real factories, rendered
-        // ahead of the next templated child. A throw leaves like the normal
-        // build's would.
-        const builder = getWhenBuilder(mod)?.realized(true);
-        if (!builder) return false;
+        // The row's own block, rendered ahead of the next templated child.
+        // A throw leaves like the normal build's would.
+        const builder = getWhenBuilder(mod);
+        if (!builder?.producesNodes()) return false;
         builder.render(el as unknown as ExpandedElement, index + slot.at, i < lastNode ? child : null);
         break;
       }

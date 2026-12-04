@@ -18,7 +18,7 @@ import { isHydrating, isSerializing, claimMarkerPair, peekChild, setCursor, runF
 import type { ListRuntime, ListItemRecord } from "./types";
 import { all, membersOf, track, LIST_KIND, type UpdateScope } from "../update/scope";
 import { isBrowser } from "../shared/environment";
-import { getFactoryMods, getFactoryTag, withMetadataOnlyFactories, getMetadataOnlyInvocations, getMetadataOnlyFactoryCheckpoint, releaseMetadataOnlyFactories } from "../element/factory-meta";
+import { getFactoryMods, getFactoryTag } from "../element/factory-meta";
 import { analyzeFactory, buildStaticRow, prepareSkeleton, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
 import { mountQueueMark, cancelMountsSince } from "../element/lifecycle";
 import { isViewAnchor } from "../region/runtime";
@@ -83,33 +83,7 @@ function toRowElement<TTagName extends ElementTagName>(
   return "tagName" in value || isViewAnchor(value as Node) ? (value as ExpandedElement<TTagName>) : null;
 }
 
-/**
- * Renders a row through the un-templated path. Used whenever a row's shape
- * doesn't match (or no longer matches) the list's active template — the
- * caller has already reset `runtime.template`.
- */
-function rebuildRowNormally<TItem, TTagName extends ElementTagName>(
-  runtime: ListRuntime<TItem, TTagName>,
-  item: TItem,
-  index: number,
-): ExpandedElement<TTagName> | null {
-  return toRowElement(runtime.renderItem(item, index), runtime.host, index);
-}
-
 function renderItem<TItem, TTagName extends ElementTagName>(
-  runtime: ListRuntime<TItem, TTagName>,
-  item: TItem,
-  index: number,
-) {
-  const checkpoint = getMetadataOnlyFactoryCheckpoint();
-  try {
-    return renderItemWithTemplate(runtime, item, index);
-  } finally {
-    releaseMetadataOnlyFactories(checkpoint);
-  }
-}
-
-function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
   runtime: ListRuntime<TItem, TTagName>,
   item: TItem,
   index: number,
@@ -118,29 +92,13 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
   const template = runtime.template;
   const canUseTemplate = isBrowser && !isHydrating() && !isSerializing();
 
+  // The render function runs once per row, whichever way the row is built: a
+  // row that does not fit the template is built from the same factories.
+  const result = runtime.renderItem(item, index);
+
   // Row-template fast path: rows from the same render function share their
   // structure, so after analyzing the first row every following row is a
   // skeleton clone + leaf patch instead of a full per-element build.
-  let result: ReturnType<typeof runtime.renderItem>;
-  if (template && canUseTemplate) {
-    // A render function that calls one of its factories (to pass the element
-    // on, or to work on it) gets nothing from a metadata-only one: the row,
-    // and every row after it, is built with real factories instead.
-    const invoked = getMetadataOnlyInvocations();
-    try {
-      result = withMetadataOnlyFactories(runtime.renderItem, item, index);
-    } catch (error) {
-      // Its own doing only if a call came back empty-handed.
-      if (getMetadataOnlyInvocations() === invoked) throw error;
-    }
-    if (getMetadataOnlyInvocations() !== invoked) {
-      runtime.template = null;
-      return rebuildRowNormally(runtime, item, index);
-    }
-  } else {
-    result = runtime.renderItem(item, index);
-  }
-
   if (template !== null && canUseTemplate) {
     const mods = getFactoryMods(result);
     if (mods !== undefined) {
@@ -171,7 +129,7 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
             cancelMountsSince(mark);
             runtime.template = null;
             runtime.lastRenderLeaves = null;
-            return rebuildRowNormally(runtime, item, index);
+            return toRowElement(result, runtime.host, index);
           }
           runtime.template = { tmpl, skeleton };
           runtime.rowShape = tmpl;
@@ -192,19 +150,13 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
       } finally {
         restoreLeafCursor(outer);
       }
-      // Heterogeneous rows: deactivate and rebuild this row normally. The
+      // Heterogeneous rows: deactivate and build this row normally. The
       // abandoned clone is disconnected and unregistered — plain garbage,
       // once whatever a when() block built in it is kept from mounting.
       // (lastRenderLeaves is already null from the top of this call.)
       cancelMountsSince(mark);
-      runtime.template = null;
-      return rebuildRowNormally(runtime, item, index);
-    } else if (template === undefined) {
-      runtime.template = null;
-    } else {
-      runtime.template = null;
-      return rebuildRowNormally(runtime, item, index);
     }
+    runtime.template = null;
   }
 
   return toRowElement(result, runtime.host, index);

@@ -3,71 +3,33 @@ import type { WhenGroup, WhenRuntime } from "./runtime";
 import { renderWhenContent, registerWhenRuntime, getWhenRuntime, evaluateActiveCondition, renderContentItems } from "./runtime";
 import { isBrowser } from "../shared/environment";
 import { isHydrating, isSerializing, claimMarkerPair, peekChild, setCursor, runWithoutHydration, runFreshAtCursor } from "../hydration";
-import { applyModifiers, createElementFactory } from "../element/factory";
-import { getFactoryMods, getFactoryTag, isEventModifier, isMetadataOnlyFactory, isSvgFactory, SVG_TAG_PREFIX } from "../element/factory-meta";
+import { applyModifiers } from "../element/factory";
+import { getFactoryMods, isSvgFactory } from "../element/factory-meta";
 import { isNode } from "../shared/type-guards";
 import type { NodeModifier } from "../element/modifiers";
 
 const WHEN_BUILDER = Symbol("nuclo.when.builder");
-/** realContent(): the item holds something that cannot be made real. */
-const OPAQUE = Symbol("nuclo.when.opaque");
-
-/** Deeper than any tree a render function writes out; a cycle gets here. */
-const MAX_DEPTH = 256;
-
 /** The builder behind a when() modifier, or undefined for anything else. */
 export function getWhenBuilder(fn: unknown): WhenBuilderImpl | undefined {
   return typeof fn === "function" ? (fn as { [WHEN_BUILDER]?: WhenBuilderImpl })[WHEN_BUILDER] : undefined;
 }
 
 /**
- * A list() template row past the first is rendered with metadata-only
- * factories: stubs that build nothing and are recycled once the row has been
- * read. A when() block outlives that — it renders its content now or on any
- * later update() — so its content is rebuilt here out of real factories.
- *
- * Returns OPAQUE for content that cannot be vouched for: a function that may
- * have captured a stub (a nested list(), a custom modifier), or — with
- * `strict`, for a block whose host is a template element — anything that
- * acts on the host instead of producing a node (attribute objects, on(),
- * resolvers that may return a class): the template owns that element's
- * attributes and listeners.
+ * True when every item only produces nodes: text, a node, an element factory
+ * or another such when() block. Anything else acts on the host (attribute
+ * objects, on(), resolvers that may return a class) or cannot be told
+ * (a nested list(), a custom modifier).
  */
-function realContent(item: unknown, strict: boolean, depth: number): unknown {
-  if (typeof item !== "function") {
-    return strict && item !== null && typeof item === "object" && !isNode(item) ? OPAQUE : item;
+function producesNodes(items: ReadonlyArray<unknown>): boolean {
+  for (const item of items) {
+    if (typeof item === "function") {
+      if (getFactoryMods(item) !== undefined || isSvgFactory(item)) continue;
+      if (!getWhenBuilder(item)?.producesNodes()) return false;
+    } else if (item !== null && typeof item === "object" && !isNode(item)) {
+      return false;
+    }
   }
-  const mods = getFactoryMods(item);
-  if (mods !== undefined) {
-    // A real factory was made outside the row's render: nothing in it is a stub.
-    if (!isMetadataOnlyFactory(item)) return item;
-    // A stub the render function kept from an earlier row is recycled under
-    // it, and can end up holding itself.
-    const real = depth < MAX_DEPTH ? realItems(mods, false, depth + 1) : null;
-    if (real === null) return OPAQUE;
-    const tag = getFactoryTag(item)!;
-    return tag.startsWith(SVG_TAG_PREFIX)
-      ? createElementFactory(tag.slice(SVG_TAG_PREFIX.length), real, true)
-      : createElementFactory(tag, real, false);
-  }
-  if (isSvgFactory(item)) return item;
-  const builder = getWhenBuilder(item);
-  if (builder) {
-    const real = depth < MAX_DEPTH ? builder.realized(strict, depth + 1) : null;
-    return real === null ? OPAQUE : real === builder ? item : createWhenBuilderFunction(real);
-  }
-  return !strict && (item.length === 0 || isEventModifier(item)) ? item : OPAQUE;
-}
-
-/** realContent() over a list: the same array when nothing changed, null when any item is opaque. */
-function realItems<T>(items: ReadonlyArray<T>, strict: boolean, depth: number): ReadonlyArray<T> | null {
-  let real: T[] | null = null;
-  for (let i = 0; i < items.length; i++) {
-    const item = realContent(items[i], strict, depth);
-    if (item === OPAQUE) return null;
-    if (item !== items[i]) (real ??= items.slice())[i] = item as T;
-  }
-  return real ?? items;
+  return true;
 }
 
 /**
@@ -111,20 +73,12 @@ class WhenBuilderImpl<TTagName extends ElementTagName = ElementTagName> {
   }
 
   /**
-   * This builder with real factories for content (see realContent()): itself
-   * when its content already is, null when it cannot be made so.
+   * True when a list() template element can host this block: the template
+   * owns that element's attributes and listeners, so the block's content may
+   * only produce nodes.
    */
-  realized(strict: boolean, depth = 0): WhenBuilderImpl<TTagName> | null {
-    let groups: WhenGroup<TTagName>[] | null = null;
-    for (let i = 0; i < this.groups.length; i++) {
-      const group = this.groups[i];
-      const content = realItems(group.content, strict, depth);
-      if (content === null) return null;
-      if (content !== group.content) (groups ??= this.groups.slice())[i] = { condition: group.condition, content };
-    }
-    const elseContent = realItems(this.elseContent, strict, depth);
-    if (elseContent === null) return null;
-    return groups === null && elseContent === this.elseContent ? this : new WhenBuilderImpl(groups ?? this.groups, elseContent);
+  producesNodes(): boolean {
+    return this.groups.every((group) => producesNodes(group.content)) && producesNodes(this.elseContent);
   }
 
   /** `before`: a child of `host` to render ahead of (a list() template clone); otherwise appended. */
