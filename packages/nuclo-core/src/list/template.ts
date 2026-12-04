@@ -24,8 +24,9 @@
  *
  * Reactive attributes (`{ title: () => … }`) are record-owned leaves like
  * reactive text; a static style object is assigned to each clone. A resolver
- * returning a css()/cx() result (`() => cx(…)`) is a reactive className leaf
- * when it is the element's only class source.
+ * returning a css()/cx() result (`() => cx(…)`) is a reactive className leaf.
+ * A reactive className may follow one static className on the same element:
+ * each row then merges the two exactly as the normal build does.
  *
  * Any construct outside the supported shape (reactive style, on("mount") /
  * on("destroy") and other arbitrary NodeModFns, nested list()/when(), node
@@ -41,6 +42,7 @@ import { applyAttributes, setAttributeValue } from "../element/attributes";
 import { eventAttributeToProperty, setEventAttribute } from "../element/event-attributes";
 import { assignInlineStyles } from "../element/inline-style";
 import { removeAllListeners } from "../element/events";
+import { hasClassTokens, mergedClassName } from "../element/class-name";
 import { isClassNameOnlyObject } from "../element/modifiers";
 import { isNode } from "../shared/type-guards";
 import { cleanupReactiveElement, cleanupReactiveTextNode, reactiveElementsByNode, type AttributeResolverRecord } from "../update/registry";
@@ -53,6 +55,12 @@ export const LEAF_CLASSNAME = 1;
 export const LEAF_ATTR = 2;
 /** A reactive className whose resolver returns a css()/cx() result. */
 export const LEAF_CLASS_OBJECT = 3;
+
+/**
+ * A reactive className merged with a static one has no kind constant: its
+ * `kind` slot holds that row's static className (the only string kind), `fn`
+ * resolves the reactive class string and `last` is its last value.
+ */
 
 /** Array slots per leaf in RowLeaves: kind, node, resolver, last value. */
 export const LEAF_STRIDE = 4;
@@ -148,6 +156,12 @@ export interface TemplateNode {
    */
   pristine: boolean;
   /**
+   * Index of the attribute slot holding this element's static className when
+   * a reactive className is merged with it; -1 when a reactive className is
+   * the element's only class source (or it has none).
+   */
+  classBase: number;
+  /**
    * Handlers that went through addEventListener (on() modifiers, or an `on*`
    * attribute the element has no IDL property for) and are tracked per
    * element; cleanup releases them with removeAllListeners().
@@ -185,7 +199,7 @@ export function openLeaves(tmpl: TemplateNode): RowLeaves {
   return tmpl.leafCount === 0 ? NO_LEAVES : new Array<unknown>(tmpl.leafCount);
 }
 
-function putLeaf(leaves: RowLeaves, kind: number, node: Node, fn: unknown, last: string) {
+function putLeaf(leaves: RowLeaves, kind: number | string, node: Node, fn: unknown, last: string | null) {
   leaves[leafPos] = kind;
   leaves[leafPos + 1] = node;
   leaves[leafPos + 2] = fn;
@@ -198,17 +212,46 @@ export interface ListTemplate {
   skeleton: Element;
 }
 
-/** True when an earlier attribute object of the same element already sets `key`. */
+const isClassKey = (key: string) => key === "className" || key === "class";
+
+/**
+ * True when an earlier attribute object of the same element already sets
+ * `key`. `class` and `className` are one attribute.
+ */
 function setsAttribute(slots: readonly TemplateSlot[], key: string) {
+  const classKey = isClassKey(key);
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    if (slot.kind === SLOT_CLASS && (key === "className" || key === "class")) return true;
+    if (slot.kind === SLOT_CLASS && classKey) return true;
     if (slot.kind !== SLOT_ATTRS) continue;
     for (let k = 0; k < slot.keys!.length; k++) {
-      if (slot.keys![k].key === key && slot.keys![k].kind !== ATTR_NULL) return true;
+      const spec = slot.keys![k];
+      if (spec.kind !== ATTR_NULL && (spec.key === key || (classKey && isClassKey(spec.key)))) return true;
     }
   }
   return false;
+}
+
+/**
+ * Index of the slot whose static className is the element's only class source
+ * so far, or -1 (several, a `class` attribute, or a reactive one already).
+ */
+function staticClassSlot(slots: readonly TemplateSlot[]) {
+  let found = -1;
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (slot.kind === SLOT_CLASS) return -1;
+    if (slot.kind !== SLOT_ATTRS) continue;
+    for (let k = 0; k < slot.keys!.length; k++) {
+      const spec = slot.keys![k];
+      if (spec.kind === ATTR_NULL) continue;
+      if (spec.key === "class") return -1;
+      if (spec.key !== "className") continue;
+      if (spec.kind !== ATTR_STATIC || found >= 0) return -1;
+      found = i;
+    }
+  }
+  return found;
 }
 
 /**
@@ -217,6 +260,7 @@ function setsAttribute(slots: readonly TemplateSlot[], key: string) {
  */
 export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateNode | null {
   const slots: TemplateSlot[] = [];
+  let classBase = -1;
 
   for (let i = 0; i < mods.length; i++) {
     const mod = mods[i];
@@ -251,10 +295,13 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
           slots.push(slot(SLOT_REACTIVE_TEXT));
           continue;
         }
-        // A css()/cx() result makes it a reactive className. Templated only
-        // as the element's one class source: next to another className the
-        // normal build merges the two, which a plain assignment cannot.
-        if (isClassNameOnlyObject(v) && !setsAttribute(slots, "className") && !setsAttribute(slots, "class")) {
+        // A css()/cx() result makes it a reactive className: the element's
+        // only class source, or merged with the one static className before it.
+        if (isClassNameOnlyObject(v)) {
+          if (setsAttribute(slots, "className")) {
+            classBase = staticClassSlot(slots);
+            if (classBase < 0) return null;
+          }
           slots.push(slot(SLOT_CLASS));
           continue;
         }
@@ -284,7 +331,13 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         // plain "last one wins" attribute): patching a clone slot by slot
         // can't replay that — a later slot whose value equals its first-row
         // value is skipped, leaving an earlier slot's row value in place.
-        if (setsAttribute(slots, key)) return null;
+        if (setsAttribute(slots, key)) {
+          // The exception: a reactive className after the element's one
+          // static className. Each row merges them from its own values.
+          if (key !== "className" || typeof v !== "function" || (v as () => unknown).length !== 0) return null;
+          classBase = staticClassSlot(slots);
+          if (classBase < 0) return null;
+        }
         const vt = typeof v;
         if (key === "style") {
           // A style object is assigned to each clone. A reactive (function)
@@ -362,7 +415,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     }
   }
   // `tracked` starts conservative; prepareSkeleton() narrows it.
-  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine };
+  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine, classBase };
 }
 
 /**
@@ -463,6 +516,14 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
   const slots = tmpl.slots;
   let child: Node | null = skeleton.firstChild;
   let tracked = false;
+  if (tmpl.classBase >= 0) {
+    // Back to the first row's static className alone, before the pass below
+    // decides whether clones already carry it.
+    const specs = slots[tmpl.classBase].keys!;
+    for (let k = 0; k < specs.length; k++) {
+      if (specs[k].key === "className") (skeleton as HTMLElement).className = String(specs[k].value);
+    }
+  }
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
     switch (slot.kind) {
@@ -471,7 +532,7 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
         break;
       case SLOT_CLASS:
         // The first row's resolved class; see ATTR_REACTIVE_CLASSNAME below.
-        skeleton.removeAttribute("class");
+        if (tmpl.classBase < 0) skeleton.removeAttribute("class");
         break;
       case SLOT_ATTRS: {
         const specs = slot.keys!;
@@ -494,7 +555,7 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
             // attribute storage and style work the normal build never has.
             // The reactive resolver is this element's only class source, and
             // clones only write className when it resolves non-empty.
-            skeleton.removeAttribute("class");
+            if (tmpl.classBase < 0) skeleton.removeAttribute("class");
           } else if (spec.kind === ATTR_STYLE) {
             // Each row assigns its own style object onto a clean element.
             skeleton.removeAttribute("style");
@@ -515,6 +576,65 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
     }
   }
   tmpl.tracked = tracked;
+  return true;
+}
+
+/**
+ * The row's static className — what its `classBase` slot was given — or null
+ * when that names no class: the normal build then treats the reactive
+ * className as the only source, so the row is built normally.
+ */
+function baseClassOf(tmpl: TemplateNode, mods: readonly unknown[]) {
+  const base = (mods[tmpl.classBase] as Record<string, unknown>).className;
+  return typeof base === "string" && hasClassTokens(base) ? base : null;
+}
+
+/** The class string of a css()/cx() resolver, as the normal build reads it. */
+function classNameOf(resolver: () => unknown) {
+  return () => {
+    const result = resolver();
+    return isClassNameOnlyObject(result) ? result.className : "";
+  };
+}
+
+/**
+ * Gives a clone its merged class and the leaf that keeps it current. The
+ * clone carries the row's static className by now (its slot comes first).
+ */
+function putMergedClass(
+  tmpl: TemplateNode,
+  mods: readonly unknown[],
+  el: Element,
+  fn: () => unknown,
+  reactive: string,
+  leaves: RowLeaves,
+) {
+  const base = baseClassOf(tmpl, mods);
+  if (base === null) return false;
+  const merged = mergedClassName(base, reactive);
+  if (merged !== base) (el as HTMLElement).className = merged;
+  putLeaf(leaves, base, el, fn, reactive);
+  return true;
+}
+
+/**
+ * The first row's version: its merged class is in place, so only the record
+ * the normal build registered (either form registers one) is taken over.
+ */
+function adoptMergedClass(
+  tmpl: TemplateNode,
+  mods: readonly unknown[],
+  el: Element,
+  registered: readonly AttributeResolverRecord[] | undefined,
+  leaves: RowLeaves,
+) {
+  const base = baseClassOf(tmpl, mods);
+  const record = registered?.find((r) => r.key === "className");
+  if (base === null || !record) return false;
+  cleanupReactiveElement(el);
+  // A value the record did not cache is written again by the first flush.
+  const last = record.lastValue;
+  putLeaf(leaves, base, el, record.resolver, typeof last === "object" && last !== null ? null : last ? String(last) : "");
   return true;
 }
 
@@ -586,6 +706,10 @@ export function instantiateTemplate(
                 return false;
               }
               const s = resolved ? String(resolved) : "";
+              if (tmpl.classBase >= 0) {
+                if (!putMergedClass(tmpl, mods, el, fn, s, leaves)) return false;
+                break;
+              }
               if (s) (el as HTMLElement).className = s;
               putLeaf(leaves, LEAF_CLASSNAME, el, fn, s);
               break;
@@ -665,6 +789,10 @@ export function instantiateTemplate(
         // Anything else here is another kind of row (reactive text, nothing).
         if (!isClassNameOnlyObject(v)) return false;
         const s = v.className;
+        if (tmpl.classBase >= 0) {
+          if (!putMergedClass(tmpl, mods, el, classNameOf(mod as () => unknown), s, leaves)) return false;
+          break;
+        }
         if (s) (el as HTMLElement).className = s;
         putLeaf(leaves, LEAF_CLASS_OBJECT, el, mod, s);
         break;
@@ -726,6 +854,10 @@ export function adoptTemplateLeaves(
           const v = attrs[key];
           if (spec.kind === ATTR_REACTIVE_CLASSNAME) {
             if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
+            if (tmpl.classBase >= 0) {
+              if (!adoptMergedClass(tmpl, mods, el, registered, leaves)) return false;
+              continue;
+            }
             cleanupReactiveElement(el);
             putLeaf(leaves, LEAF_CLASSNAME, el, v, (el as HTMLElement).className);
           } else if (spec.kind === ATTR_REACTIVE) {
@@ -768,6 +900,10 @@ export function adoptTemplateLeaves(
 
       case SLOT_CLASS:
         if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
+        if (tmpl.classBase >= 0) {
+          if (!adoptMergedClass(tmpl, mods, el, registered, leaves)) return false;
+          break;
+        }
         cleanupReactiveElement(el);
         putLeaf(leaves, LEAF_CLASS_OBJECT, el, mod, (el as HTMLElement).className);
         break;
@@ -809,10 +945,12 @@ export function flushRowLeaves(leaves: RowLeaves) {
         leaves[i + 3] = s;
       }
     } else {
-      // Same mapping as the normal build's resolvers for each form.
-      const s = leaves[i] === LEAF_CLASSNAME ? (v ? String(v) : "") : isClassNameOnlyObject(v) ? v.className : "";
+      // Same mapping as the normal build's resolvers for each form. A string
+      // kind is the row's static className, merged in on every write.
+      const kind = leaves[i];
+      const s = kind === LEAF_CLASS_OBJECT ? (isClassNameOnlyObject(v) ? v.className : "") : v ? String(v) : "";
       if (s !== leaves[i + 3]) {
-        (leaves[i + 1] as HTMLElement).className = s;
+        (leaves[i + 1] as HTMLElement).className = typeof kind === "string" ? mergedClassName(kind, s) : s;
         leaves[i + 3] = s;
       }
     }

@@ -93,9 +93,13 @@ export function mergeReactiveClassName(el: Element, reactiveClassName: string) {
 		setClass(el, joinClasses(staticClasses));
 		return;
 	}
-	// Hot path: static + reactive. Avoid new Set() — build string directly
-	// and deduplicate by checking if reactive tokens already exist in static set
-	let result = joinClasses(staticClasses);
+	setClass(el, appendReactiveClasses(joinClasses(staticClasses), staticClasses, reactiveClassName));
+}
+
+// Hot path: static + reactive. Avoid new Set() — build string directly
+// and deduplicate by checking if reactive tokens already exist in static set
+function appendReactiveClasses(joined: string, staticClasses: Set<string>, reactiveClassName: string) {
+	let result = joined;
 	const len = reactiveClassName.length;
 	let start = 0;
 	for (let i = 0; i <= len; i++) {
@@ -109,7 +113,35 @@ export function mergeReactiveClassName(el: Element, reactiveClassName: string) {
 			start = i + 1;
 		}
 	}
-	setClass(el, result);
+	return result;
+}
+
+// list() row templates merge without per-element tracking: the row keeps its
+// static className string, and the tokens of the last one seen are kept here
+// (rows of a list nearly always share it).
+let baseClassName: string | undefined;
+let baseClasses = new Set<string>();
+let baseJoined = '';
+
+function useBaseClassName(base: string) {
+	if (base === baseClassName) return;
+	baseClasses = new Set<string>();
+	addClassTokens(baseClasses, base);
+	baseJoined = joinClasses(baseClasses);
+	baseClassName = base;
+}
+
+// True when `base` names at least one class.
+export function hasClassTokens(base: string) {
+	useBaseClassName(base);
+	return baseClasses.size > 0;
+}
+
+// The class mergeReactiveClassName() gives an element whose static className
+// is `base` (which must name at least one class).
+export function mergedClassName(base: string, reactiveClassName: string) {
+	useBaseClassName(base);
+	return reactiveClassName ? appendReactiveClasses(baseJoined, baseClasses, reactiveClassName) : baseJoined;
 }
 
 // Merge static className (for non-reactive className attributes)

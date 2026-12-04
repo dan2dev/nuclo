@@ -296,25 +296,15 @@ describe("SLOT_CLASS — css()/cx() resolver modifiers on template rows", () => 
     expect(all("div").map((el) => el.className)).toEqual(["", ""]);
   });
 
-  it("keeps the normal build, and its merge, next to a static className — before or after", () => {
+  it("keeps the normal build, and its merge, when the static className comes after", () => {
     const rows = makeRows(3);
-    const before = createListRuntime(
-      () => rows,
-      (row: Row) => div({ className: "base" }, () => ({ className: row.done ? "on" : "" })),
-      container as never,
-      0,
-    );
-    expect(before.template).toBeNull();
-    expect(all("div").map((el) => el.className)).toEqual(["base on", "base", "base on"]);
-
-    container.textContent = "";
-    const after = createListRuntime(
+    const runtime = createListRuntime(
       () => rows,
       (row: Row) => span(() => ({ className: row.done ? "on" : "" }), { className: "base" }),
       container as never,
       0,
     );
-    expect(after.template).toBeNull();
+    expect(runtime.template).toBeNull();
     for (const row of rows) row.done = !row.done;
     update();
     expect(all("span").map((el) => el.className)).toEqual(["base", "base on", "base"]);
@@ -341,5 +331,148 @@ describe("SLOT_CLASS — css()/cx() resolver modifiers on template rows", () => 
     );
     expect(runtime.template).toBeNull();
     expect(all("div").map((el) => `${el.className}|${el.textContent}`)).toEqual(["on|", "|text", "on|"]);
+  });
+});
+
+describe("static className + reactive className on one template element", () => {
+  interface Item {
+    id: number;
+    base: string;
+    cls: string;
+  }
+  type Build = (parent: Element, index: number) => Element;
+  type Render = (item: Item) => ExpandedElement<"div">;
+
+  /** The reactive class as an attribute function, and as a css()/cx()-style resolver modifier. */
+  const FORMS: [string, (item: Item) => unknown][] = [
+    ["className: () => string", (item) => ({ className: () => item.cls })],
+    ["() => ({ className })", (item) => () => ({ className: item.cls })],
+  ];
+  const WHERE: [string, (item: Item, reactive: unknown) => unknown][] = [
+    ["row root", (item, reactive) => (div as (...mods: unknown[]) => unknown)({ className: item.base, id: `r${item.id}` }, reactive, "text")],
+    ["nested child", (item, reactive) => (div as (...mods: unknown[]) => unknown)((span as (...mods: unknown[]) => unknown)({ className: item.base }, "in", reactive), "out")],
+  ];
+
+  /** The same rows built one by one outside a list: the normal path. */
+  const reference = (render: Render, items: Item[]) =>
+    items.map((item) => (render(item) as unknown as Build)(document.createElement("div"), 0).outerHTML);
+  const listed = () => Array.from(container.children, (el) => el.outerHTML);
+
+  const BASES = ["base", "a b", "a  a b", " lead", "trail "];
+  const CLASSES = ["", "on", "a", "a on", "on  on x", " b "];
+
+  for (const [formName, form] of FORMS)
+    for (const [whereName, where] of WHERE) {
+      it(`${formName}, ${whereName}: every static × reactive class matches the normal build`, () => {
+        const render = ((item: Item) => where(item, form(item))) as Render;
+        for (const base of BASES) {
+          container.textContent = "";
+          const items: Item[] = CLASSES.map((cls, id) => ({ id, base, cls }));
+          const runtime = createListRuntime(() => items, render, container as never, 0);
+          expect(runtime.template, base).toBeTruthy();
+          expect(listed(), base).toEqual(reference(render, items));
+          for (const el of all("div, span")) expect(reactiveElementsByNode.has(el)).toBe(false);
+
+          // Every row moves through every reactive value.
+          for (let turn = 1; turn <= CLASSES.length; turn++) {
+            for (const item of items) item.cls = CLASSES[(item.id + turn) % CLASSES.length]!;
+            update();
+            expect(listed(), `${base} turn ${turn}`).toEqual(reference(render, items));
+          }
+          expect(runtime.template, base).toBeTruthy();
+        }
+      });
+    }
+
+  it("merges each row with its own static className", () => {
+    const items: Item[] = [
+      { id: 0, base: "even x", cls: "on" },
+      { id: 1, base: "odd", cls: "" },
+      { id: 2, base: "even x", cls: "x" },
+      { id: 3, base: "odd  odd", cls: "odd on" },
+    ];
+    const render: Render = (item) => div({ className: item.base }, { className: () => item.cls });
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeTruthy();
+    expect(all("div").map((el) => el.className)).toEqual(["even x on", "odd", "even x", "odd on"]);
+    expect(listed()).toEqual(reference(render, items));
+
+    for (const item of items) item.cls = "odd new";
+    update();
+    expect(all("div").map((el) => el.className)).toEqual(["even x odd new", "odd new", "even x odd new", "odd new"]);
+  });
+
+  it("does not hand the first row's reactive class to the other rows", () => {
+    const items: Item[] = [0, 1, 2].map((id) => ({ id, base: "row", cls: id === 0 ? "danger" : "" }));
+    const runtime = createListRuntime(() => items, (item: Item) => div({ className: item.base }, { className: () => item.cls }), container as never, 0);
+    // The skeleton carries the static class alone, so clones need no write for it.
+    expect(runtime.template?.skeleton.className).toBe("row");
+    expect(all("div").map((el) => el.className)).toEqual(["row danger", "row", "row"]);
+  });
+
+  it("builds a row normally when its static className names no class", () => {
+    for (const empty of ["", "  "]) {
+      for (const at of [0, 2]) {
+        container.textContent = "";
+        const items: Item[] = [0, 1, 2, 3].map((id) => ({ id, base: id === at ? empty : "base", cls: "on" }));
+        const render: Render = (item) => div({ className: item.base }, { className: () => item.cls });
+        const runtime = createListRuntime(() => items, render, container as never, 0);
+        expect(runtime.template).toBeNull();
+        expect(listed()).toEqual(reference(render, items));
+        // (An updated row keeps an empty class attribute a fresh build never has.)
+        for (const item of items) item.cls = "off";
+        update();
+        expect(listed(), `"${empty}" at ${at}`).toEqual(reference(render, items));
+      }
+    }
+  });
+
+  it("keeps the normal build for any other mix of class sources", () => {
+    const item: Item = { id: 0, base: "base", cls: "on" };
+    const fn = () => item.cls;
+    const obj = () => ({ className: item.cls });
+    const mixes: unknown[][] = [
+      [{ className: "a" }, { className: "b" }, { className: fn }],
+      [{ className: "a" }, { className: "b" }, obj],
+      [{ className: "a" }, { className: fn }, obj],
+      [{ className: "a" }, obj, { className: fn }],
+      [{ className: "a" }, { className: fn }, { className: "b" }],
+      [{ class: "a" }, obj],
+      [{ class: "a" }, { className: fn }],
+      [{ class: "a" }, { className: "b" }],
+      [{ className: "a" }, { class: "b" }],
+      [{ className: "a", class: "b" }, obj],
+      [{ className: "a", class: "b" }, { className: fn }],
+    ];
+    for (const mods of mixes) {
+      container.textContent = "";
+      const render = (() => (div as (...mods: unknown[]) => unknown)(...mods)) as Render;
+      const runtime = createListRuntime(() => [item, item], render, container as never, 0);
+      expect(runtime.template, JSON.stringify(mods)).toBeNull();
+      expect(listed()).toEqual(reference(render, [item, item]));
+      // (Token order after an update is the normal path's own business.)
+      item.cls = item.cls === "on" ? "x" : "on";
+      update();
+      const tokens = (html: string) => html.split(/[" ]/).sort().join(" ");
+      expect(listed().map(tokens)).toEqual(reference(render, [item, item]).map(tokens));
+    }
+  });
+
+  it("writes the class on the first update() after a first-row resolver that threw", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = true;
+    const items: Item[] = [0, 1].map((id) => ({ id, base: "base", cls: "on" }));
+    const render: Render = (item) =>
+      div({ className: item.base }, {
+        className: () => {
+          if (broken && item.id === 0) throw new Error("not yet");
+          return item.cls;
+        },
+      });
+    createListRuntime(() => items, render, container as never, 0);
+    expect(all("div").map((el) => el.className)).toEqual(["base", "base on"]);
+    broken = false;
+    update();
+    expect(all("div").map((el) => el.className)).toEqual(["base on", "base on"]);
   });
 });

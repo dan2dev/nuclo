@@ -407,7 +407,7 @@ describe("reactive-class scrub in the skeleton", () => {
     expect(classAttrs()).toEqual(["", "", null]);
   });
 
-  it("does not template rows mixing a static and a reactive className on one element", () => {
+  it("templates a reactive className after a static one, and not the other order", () => {
     for (const order of ["static-first", "reactive-first"] as const) {
       const host = document.createElement("div");
       document.body.appendChild(host);
@@ -420,7 +420,9 @@ describe("reactive-class scrub in the skeleton", () => {
         host as never,
         0,
       );
-      expect(runtime.template).toBeNull();
+      // Static first: each clone merges the two. Reactive first: normal build.
+      if (order === "static-first") expect(runtime.template).toBeTruthy();
+      else expect(runtime.template).toBeNull();
       expect(Array.from(host.children, (el) => el.className.split(" ").sort().join(" "))).toEqual(["base dyn-0", "base dyn-1"]);
       host.remove();
     }
