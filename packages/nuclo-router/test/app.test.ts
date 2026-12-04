@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import "nuclo";
 import { renderToString } from "nuclo/ssr";
 import { createRouter, type Layer, type PageComponent, type Route } from "../src/index";
-import { flush, mount, useRouterEnv, waitFor } from "./helpers";
+import { deferred, flush, mount, useRouterEnv, waitFor } from "./helpers";
 
 const routes = useRouterEnv();
 
@@ -110,6 +110,28 @@ describe("render(App) in the browser", () => {
 
     expect(outlet(container)).toEqual(["home"]);
     expect(router.path).toBe("/");
+  });
+
+  it("is no longer pending once a close overtook a load, even when a guard keeps the layer", async () => {
+    const slow = deferred<PageComponent>();
+    router = createRouter({ ...table, "/slow": () => slow.promise }, { preload: false });
+    await start("/", false);
+    const container = mount();
+    render(App, container);
+    void router.push("/steps/1");
+    await flush();
+
+    const overtaken = router.push("/slow");
+    expect(router.pending).toBe(true);
+    stay = true;
+    stepLayer!.close();
+    expect(router.pending).toBe(false);
+
+    slow.resolve(About);
+    expect(await overtaken).toBeUndefined();
+    await flush();
+    expect(outlet(container)).toEqual(["home", "step-1"]);
+    stay = false;
   });
 
   it("replaces the top layer in place: same depth, same history entry, same push()", async () => {

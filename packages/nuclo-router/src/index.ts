@@ -739,6 +739,11 @@ export function createRouter(table: RouteTable, options: RouterOptions = {}): Ro
       if (!isBrowser || stopped || depth < 1 || depth >= slot.length) return;
       // Closing overtakes a push() still loading, now: history.go() below only reports back a task later.
       generation++;
+      // Nothing is on its way any more, even if a guard goes on to refuse the close.
+      if (pendingPath !== null) {
+        pendingPath = null;
+        update();
+      }
       slot[depth].result = result;
       const steps = slot.length - depth;
       if (steps < window.history.length - (last - index)) return window.history.go(-steps);
