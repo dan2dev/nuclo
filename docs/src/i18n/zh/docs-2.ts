@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>基础页面是 0，推入的层从 1 开始</td></tr>
           <tr><td><code>push(href)</code></td><td>在页面内部再打开一个层，和 <code>Route.push()</code> 一样</td></tr>
+          <tr><td><code>replace(href)</code></td><td>把此层的页面原地换成另一个路由：depth 不变，历史记录条目不变，打开它的那个 <code>push()</code> 会在新页面关闭时 resolve。只对最上面的层有效；在 depth 0 上等同于 <code>go(href, { replace: true })</code>。</td></tr>
           <tr><td><code>close(result?)</code></td><td>关闭此层以及它之上的所有层，并 resolve 打开它的那个 <code>push()</code>。不带参数表示取消。在 depth 0 上不起作用。</td></tr>
         </tbody>
       </table>

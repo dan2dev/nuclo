@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 für die Basisseite, 1 und mehr für gepushte Layer</td></tr>
           <tr><td><code>push(href)</code></td><td>öffnet aus einer Seite heraus einen weiteren Layer, genau wie <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>tauscht die Seite dieses Layers an Ort und Stelle gegen eine andere Route: gleiche Tiefe, gleicher History-Eintrag, und das <code>push()</code>, das ihn geöffnet hat, wird aufgelöst, wenn die neue Seite schließt. Nur für den obersten Layer; bei Tiefe 0 entspricht es <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>schließt diesen Layer samt allem darüber und löst das <code>push()</code> auf, das ihn geöffnet hat. Ohne Argument gilt er als verworfen. Bei Tiefe 0 ein No-op.</td></tr>
         </tbody>
       </table>

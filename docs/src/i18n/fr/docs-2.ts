@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 pour la page de base, 1 et plus pour les couches empilées</td></tr>
           <tr><td><code>push(href)</code></td><td>ouvrir une autre couche depuis une page, comme <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>remplacer sur place la page de cette couche par une autre route : même profondeur, même entrée d'historique, et le <code>push()</code> qui l'a ouverte se résout quand la nouvelle page se ferme. Seulement pour la couche du dessus ; à la profondeur 0, équivaut à <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>fermer cette couche et tout ce qui la recouvre, en résolvant le <code>push()</code> qui l'a ouverte. Sans argument, elle compte comme annulée. Sans effet à la profondeur 0.</td></tr>
         </tbody>
       </table>

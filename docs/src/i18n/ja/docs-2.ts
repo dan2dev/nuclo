@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>ベースページなら 0、push されたレイヤーなら 1 以上</td></tr>
           <tr><td><code>push(href)</code></td><td>ページの中から、別のレイヤーを開きます。<code>Route.push()</code> と同じです</td></tr>
+          <tr><td><code>replace(href)</code></td><td>このレイヤーのページを、その場で別のルートに差し替えます。depth も履歴エントリもそのままで、開いた側の <code>push()</code> は新しいページが閉じたときに解決します。使えるのは最上位のレイヤーだけです。depth 0 では <code>go(href, { replace: true })</code> と同じです。</td></tr>
           <tr><td><code>close(result?)</code></td><td>このレイヤーとその上のすべてを閉じ、開いた側の <code>push()</code> を解決します。引数なしは「閉じられた（dismissed）」という意味です。depth 0 では何もしません。</td></tr>
         </tbody>
       </table>

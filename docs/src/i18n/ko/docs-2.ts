@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>기본 페이지는 0, push한 레이어는 1 이상입니다.</td></tr>
           <tr><td><code>push(href)</code></td><td>페이지 안에서 다른 레이어를 엽니다. <code>Route.push()</code>와 같습니다.</td></tr>
+          <tr><td><code>replace(href)</code></td><td>이 레이어의 페이지를 제자리에서 다른 라우트로 바꿉니다. depth와 히스토리 항목은 그대로이고, 이 레이어를 연 <code>push()</code>는 새 페이지가 닫힐 때 이행됩니다. 맨 위 레이어에서만 동작하며, depth가 0이면 <code>go(href, { replace: true })</code>와 같습니다.</td></tr>
           <tr><td><code>close(result?)</code></td><td>이 레이어와 그 위의 모든 레이어를 닫고, 이 레이어를 연 <code>push()</code>를 이행합니다. 인수가 없으면 dismissed로 처리됩니다. depth가 0이면 아무 일도 하지 않습니다.</td></tr>
         </tbody>
       </table>

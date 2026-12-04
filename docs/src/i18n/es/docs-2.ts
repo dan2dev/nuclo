@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 para la página base; 1 en adelante para las capas apiladas</td></tr>
           <tr><td><code>push(href)</code></td><td>abre otra capa desde dentro de una página, igual que <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>cambia la página de esta capa por otra ruta en el mismo sitio: misma profundidad, misma entrada del historial, y el <code>push()</code> que la abrió se resuelve cuando se cierra la página nueva. Solo para la capa superior; en la profundidad 0 equivale a <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>cierra esta capa y todo lo que haya encima, y resuelve el <code>push()</code> que la abrió. Sin argumento, cuenta como descartada. En la profundidad 0 no hace nada.</td></tr>
         </tbody>
       </table>

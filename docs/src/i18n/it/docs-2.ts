@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 per la pagina di base, 1 e oltre per i layer aperti con push</td></tr>
           <tr><td><code>push(href)</code></td><td>apre un altro layer dall'interno di una pagina, come <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>sostituisce sul posto la pagina di questo layer con un'altra route: stessa profondità, stessa voce della cronologia, e il <code>push()</code> che lo aveva aperto si risolve quando la nuova pagina si chiude. Solo per il layer in cima; a profondità 0 equivale a <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>chiude questo layer e tutto ciò che ha sopra, risolvendo il <code>push()</code> che lo aveva aperto. Senza argomento significa "chiuso senza risultato". A profondità 0 non fa nulla.</td></tr>
         </tbody>
       </table>

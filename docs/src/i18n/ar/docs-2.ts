@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 للصفحة الأساسية، و1 فما فوق للـ layers المضافة</td></tr>
           <tr><td><code>push(href)</code></td><td>تفتح layer أخرى من داخل الصفحة، مثل <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>تستبدل صفحة هذه الـ layer بمسار آخر في مكانها: العمق نفسه ومُدخل السجل نفسه، ويكتمل الـ promise الخاص بـ <code>push()</code> التي فتحتها عند إغلاق الصفحة الجديدة. تعمل مع الـ layer العليا فقط، وعند العمق 0 تساوي <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>تغلق هذه الـ layer وكل ما فوقها، وتُكمل الـ promise الخاص بـ <code>push()</code> التي فتحتها. وبلا وسيط تُعدّ الـ layer ملغاة وتكون النتيجة undefined. ولا تفعل شيئًا عند العمق 0.</td></tr>
         </tbody>
       </table>

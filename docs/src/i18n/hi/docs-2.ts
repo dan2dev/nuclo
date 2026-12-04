@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>Base page के लिए 0, push की गई layer के लिए 1 और उससे ऊपर</td></tr>
           <tr><td><code>push(href)</code></td><td><code>Route.push()</code> की तरह, page के अंदर से दूसरी layer खोलता है</td></tr>
+          <tr><td><code>replace(href)</code></td><td>इस layer के page को उसी जगह दूसरे route से बदलता है: वही depth, वही history entry, और इसे खोलने वाला <code>push()</code> नए page के बंद होने पर resolve होता है। सिर्फ़ सबसे ऊपर की layer पर काम करता है; depth 0 पर यह <code>go(href, { replace: true })</code> के बराबर है।</td></tr>
           <tr><td><code>close(result?)</code></td><td>इस layer और इसके ऊपर की सब चीज़ें बंद करता है, और इसे खोलने वाले <code>push()</code> को resolve करता है। बिना argument के call करने का मतलब cancel है। Depth 0 पर यह कुछ नहीं करता।</td></tr>
         </tbody>
       </table>

@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 для базовой страницы, 1 и выше для добавленных слоёв</td></tr>
           <tr><td><code>push(href)</code></td><td>открывает ещё один слой изнутри страницы, как <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>заменяет страницу этого слоя другим маршрутом на месте: та же глубина, та же запись в истории, а <code>push()</code>, который его открыл, завершается, когда закрывается новая страница. Только для верхнего слоя; на глубине 0 это то же, что <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>закрывает этот слой и всё, что над ним, и завершает <code>push()</code>, который его открыл. Без аргумента слой закрывается без результата. На глубине 0 ничего не делает.</td></tr>
         </tbody>
       </table>

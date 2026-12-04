@@ -613,6 +613,7 @@ export default function Post(ctx: RouteContext<Params<'/blog/:slug'>>) {
         <tbody>
           <tr><td><code>depth</code></td><td>0 para a página base, 1 em diante para as camadas empilhadas</td></tr>
           <tr><td><code>push(href)</code></td><td>abre outra camada de dentro de uma página, igual ao <code>Route.push()</code></td></tr>
+          <tr><td><code>replace(href)</code></td><td>troca a página desta camada por outra rota no mesmo lugar: mesma profundidade, mesma entrada do histórico, e o <code>push()</code> que a abriu resolve quando a nova página fecha. Só para a camada do topo; na profundidade 0 equivale a <code>go(href, { replace: true })</code>.</td></tr>
           <tr><td><code>close(result?)</code></td><td>fecha esta camada e tudo que está acima dela, resolvendo o <code>push()</code> que a abriu. Sem argumento, conta como dispensada. Não faz nada na profundidade 0.</td></tr>
         </tbody>
       </table>
