@@ -19,7 +19,7 @@ import type { ListRuntime, ListItemRecord } from "./types";
 import { all, membersOf, track, LIST_KIND, type UpdateScope } from "../update/scope";
 import { isBrowser } from "../shared/environment";
 import { getFactoryMods, getFactoryTag } from "../element/factory-meta";
-import { analyzeFactory, buildStaticRow, prepareSkeleton, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
+import { analyzeFactory, buildStaticRow, prepareSkeleton, holdHandlers, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
 import { mountQueueMark, cancelMountsSince } from "../element/lifecycle";
 import { isViewAnchor } from "../region/runtime";
 import { logError } from "../shared/errors";
@@ -113,6 +113,7 @@ function renderItem<TItem, TTagName extends ElementTagName>(
             runtime.template = null;
             return el;
           }
+          holdHandlers(tmpl);
           const outer = leafCursor();
           const leaves = openLeaves(tmpl);
           let adopted = false;
@@ -174,7 +175,7 @@ function cleanupRow<TItem, TTagName extends ElementTagName>(
 ) {
   const node = record.element as unknown as Node;
   const shape = runtime.rowShape;
-  if (record.dyn !== null && shape) cleanupTemplateRow(shape, node as Element);
+  if (record.dyn !== null && shape) cleanupTemplateRow(shape, node as Element, record.dyn);
   else cleanupNodeTree(node);
 }
 
@@ -188,7 +189,7 @@ function releaseTemplateRows(startMarker: Node) {
   const shape = runtime?.rowShape;
   if (!runtime || !shape) return;
   for (const record of runtime.records) {
-    if (record.dyn !== null) cleanupTemplateRow(shape, record.element as unknown as Element);
+    if (record.dyn !== null) cleanupTemplateRow(shape, record.element as unknown as Element, record.dyn);
   }
 }
 
@@ -201,7 +202,7 @@ function removeRow<TItem, TTagName extends ElementTagName>(
   if (record.dyn === null || !shape) return safeRemoveChild(record.element as unknown as Node);
   const node = record.element as unknown as Node;
   if (!node.parentNode) return false;
-  cleanupTemplateRow(shape, node as Element);
+  cleanupTemplateRow(shape, node as Element, record.dyn);
   node.parentNode.removeChild(node);
   return true;
 }
@@ -768,10 +769,11 @@ function updateListSet(set: Set<WeakRef<Comment>>) {
     // passes instead.
     if (runtime.allRecordsCreatedAt === updateListFlushEpoch) continue;
     const records = runtime.records;
+    const leafCount = runtime.rowShape ? runtime.rowShape.leafCount : 0;
     for (let i = 0; i < records.length; i++) {
       if (records[i].dynCreatedAt === updateListFlushEpoch) continue;
       const dyn = records[i].dyn;
-      if (dyn) flushRowLeaves(dyn);
+      if (dyn) flushRowLeaves(dyn, leafCount);
     }
   }
 }

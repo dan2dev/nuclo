@@ -632,3 +632,90 @@ describe("template rows — an ancestor removes the whole list", () => {
     expect(log).toEqual([0, 1]);
   });
 });
+
+describe("template rows — handler elements kept with the row's leaves", () => {
+  // A row keeps the element of each `on*` handler after its leaves, so
+  // cleanup nulls the handlers without walking the row.
+  type Attrs = ExpandedElementAttributes<ElementTagName>;
+  const handler = (fn: () => void) => ({ onclick: fn }) as unknown as Attrs;
+
+  it("keeps one entry per handler, on the first row and on clones", () => {
+    const rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => tr(handler(() => {}), td(a(handler(() => {}), { onmouseover: () => {} } as unknown as Attrs, () => row.label)), td(b(handler(() => {})))),
+      container as never,
+      0,
+    );
+    expect(runtime.template).toBeTruthy();
+    for (const [i, record] of runtime.records.entries()) {
+      const row = container.querySelectorAll("tr")[i]!;
+      const link = row.querySelector("a");
+      // One reactive text leaf, then: the row, the link twice, the <b>.
+      expect(record.dyn!.slice(4)).toEqual([row, link, link, row.querySelector("b")]);
+    }
+  });
+
+  it("releases every handler on a bulk clear, a single removal and a replace", () => {
+    const log: string[] = [];
+    let rows = makeRows(4);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => tr(handler(() => { log.push(`row${row.id}`); }), td(a(handler(() => { log.push(`a${row.id}`); }), () => row.label))),
+      container as never,
+      0,
+    );
+    const anchors = () => Array.from(container.querySelectorAll("a"));
+    const first = anchors();
+
+    rows = rows.filter((row) => row.id !== 1);
+    sync(runtime);
+    click(first[1]!);
+    expect(log).toEqual([]);
+    expect([first[1]!.onclick, first[1]!.parentElement!.parentElement!.onclick]).toEqual([null, null]);
+
+    rows = makeRows(2, 10);
+    sync(runtime);
+    for (const el of first) click(el);
+    expect(log).toEqual([]);
+
+    const second = anchors();
+    rows = [];
+    sync(runtime);
+    for (const el of second) click(el);
+    expect(log).toEqual([]);
+    expect(second.map((el) => el.onclick)).toEqual([null, null]);
+  });
+
+  it("releases a handler whose row was rearranged by hand", () => {
+    const log: number[] = [];
+    let rows = makeRows(3);
+    const runtime = createListRuntime(
+      () => rows,
+      (row: Row) => tr(td("x"), td(a(handler(() => { log.push(row.id); }), row.label))),
+      container as never,
+      0,
+    );
+    const anchors = Array.from(container.querySelectorAll("a"));
+    // The first cell is gone and the link sits somewhere else in the row.
+    const row = container.querySelectorAll("tr")[1]!;
+    row.firstElementChild!.remove();
+    row.appendChild(anchors[1]!);
+
+    rows = [];
+    sync(runtime);
+    for (const el of anchors) click(el);
+    expect(log).toEqual([]);
+    expect(anchors.map((el) => el.onclick)).toEqual([null, null, null]);
+  });
+
+  it("keeps no element when the row has an on() listener or a when() block", () => {
+    const noop = () => {};
+    const withOn = createListRuntime(() => makeRows(2), (row: Row) => tr(td(a(handler(noop), on("click", noop), row.label))), container as never, 0);
+    const withWhen = createListRuntime(() => makeRows(2), (row: Row) => tr(td(a(handler(noop), row.label)), td(when(() => true, span("on")))), container as never, 1);
+    for (const runtime of [withOn, withWhen]) {
+      expect(runtime.template).toBeTruthy();
+      expect(runtime.records.every((record) => record.dyn!.length === 0)).toBe(true);
+    }
+  });
+});

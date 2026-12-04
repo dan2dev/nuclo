@@ -123,7 +123,8 @@ describe("list row-template cloning", () => {
     const firstRow = container.querySelector("tr") as HTMLElement;
     const firstLabel = firstRow.children[1].firstChild!.firstChild as Text;
 
-    expect(runtime.records[0].dyn?.length).toBe(2 * LEAF_STRIDE);
+    // Two leaves, then the element of the row's one handler.
+    expect(runtime.records[0].dyn?.length).toBe(2 * LEAF_STRIDE + 1);
     expect(reactiveElementsByNode.has(firstRow)).toBe(false);
     expect(reactiveTextNodesByNode.has(firstLabel)).toBe(false);
 

@@ -84,6 +84,9 @@ export const LEAF_STRIDE = 4;
  * than as one object per leaf: a row costs a single small array instead of an
  * array plus an object per leaf, which is the bulk of a template row's
  * retained bookkeeping and allocation.
+ *
+ * After the leaves come the elements of the row's `on*` handlers, one per
+ * handler, when the template keeps them (see TemplateNode.held).
  */
 export type RowLeaves = unknown[];
 
@@ -129,6 +132,11 @@ export interface AttrSpec {
    * not copy (e.g. a <select>'s value) — those rows always write.
    */
   cloned: boolean;
+  /**
+   * Events: where the row's leaves array keeps this handler's element (see
+   * TemplateNode.held); -1 when it is not kept.
+   */
+  hold: number;
   /** Static attrs: first-row value. Events: normalized native property name. Else undefined (one shape for every spec). */
   value: unknown;
 }
@@ -199,6 +207,15 @@ export interface TemplateNode {
    * element; cleanup releases them with removeAllListeners().
    */
   tracked: boolean;
+  /**
+   * Root only, set by holdHandlers(): the handler property of every
+   * `eventProps` entry in the row, in the order the row's leaves array keeps
+   * their elements after its leaves. Cleanup then nulls them without walking
+   * the row: the walk had to re-create the JS wrapper of every node it passed,
+   * which was most of what a bulk clear cost. Null when cleanup has to walk
+   * anyway (a tracked listener or a when() block in the row).
+   */
+  held: string[] | null;
 }
 
 /**
@@ -228,7 +245,8 @@ export function restoreLeafCursor(pos: number) {
 
 export function openLeaves(tmpl: TemplateNode): RowLeaves {
   leafPos = 0;
-  return tmpl.leafCount === 0 ? NO_LEAVES : new Array<unknown>(tmpl.leafCount);
+  const size = tmpl.leafCount + (tmpl.held === null ? 0 : tmpl.held.length);
+  return size === 0 ? NO_LEAVES : new Array<unknown>(size);
 }
 
 function putLeaf(leaves: RowLeaves, kind: number | string, node: Node, fn: unknown, last: string | null) {
@@ -435,7 +453,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         const key = keys[k];
         const v = attrs[key];
         if (v == null) {
-          specs.push({ key, kind: ATTR_NULL, prop: false, cloned: false, value: undefined });
+          specs.push({ key, kind: ATTR_NULL, prop: false, cloned: false, hold: -1, value: undefined });
           continue;
         }
         // The same key set by two attribute objects (className merging, or a
@@ -460,21 +478,21 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
           // A style resolver is a reactive attribute with its own applier;
           // a style object is assigned to each clone.
           if (vt === "function" && (v as () => unknown).length === 0) {
-            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, value: undefined });
+            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, hold: -1, value: undefined });
             continue;
           }
           if (vt !== "object") return null;
-          specs.push({ key, kind: ATTR_STYLE, prop: false, cloned: false, value: undefined });
+          specs.push({ key, kind: ATTR_STYLE, prop: false, cloned: false, hold: -1, value: undefined });
           continue;
         }
         if (vt === "function") {
           const eventProperty = eventAttributeToProperty(key);
           if (eventProperty) {
-            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, value: eventProperty });
+            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, hold: -1, value: eventProperty });
             continue;
           }
           if (key === "className" && (v as () => unknown).length === 0) {
-            specs.push({ key, kind: ATTR_REACTIVE_CLASSNAME, prop: false, cloned: false, value: undefined });
+            specs.push({ key, kind: ATTR_REACTIVE_CLASSNAME, prop: false, cloned: false, hold: -1, value: undefined });
             continue;
           }
           // A lowercase native handler (`onclick`, from untyped JavaScript) is
@@ -486,20 +504,20 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
             // Camel-cased and not an event: onMount/onDestroy.
             const third = key.charCodeAt(2);
             if (third >= 65 /* A */ && third <= 90 /* Z */) return null;
-            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, value: key });
+            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, hold: -1, value: key });
             continue;
           }
           // Any other zero-arity function is a reactive attribute. A
           // <select>'s value keeps the normal path, which applies it again
           // once the options are in place.
           if ((v as () => unknown).length === 0 && !(key === "value" && tag === "select")) {
-            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, value: undefined });
+            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, hold: -1, value: undefined });
             continue;
           }
           return null;
         }
         if (vt === "object") return null;
-        specs.push({ key, kind: key === "value" && tag === "select" ? ATTR_SELECT_VALUE : ATTR_STATIC, prop: false, cloned: false, value: v });
+        specs.push({ key, kind: key === "value" && tag === "select" ? ATTR_SELECT_VALUE : ATTR_STATIC, prop: false, cloned: false, hold: -1, value: v });
       }
       slots.push(slot(SLOT_ATTRS, specs));
       continue;
@@ -553,7 +571,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
   // the other way around): only the normal build applies both in order.
   if (replaces && produced > 0) return null;
   // `tracked` starts conservative; prepareSkeleton() narrows it.
-  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine, blocks, classBase };
+  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, held: null, lastNode, leafCount, pristine, blocks, classBase };
 }
 
 /**
@@ -613,9 +631,16 @@ function whenEnd(start: Node) {
  * walk follows the slot program straight to the event-carrying elements and
  * skips every subtree without one — instead of a WeakMap probe per node.
  * A when() block's content is built normally and cleaned up the normal way.
+ * With the row's `leaves`, a template that keeps its handler elements there
+ * (TemplateNode.held) nulls them directly and walks nothing.
  */
-export function cleanupTemplateRow(tmpl: TemplateNode, el: Element) {
+export function cleanupTemplateRow(tmpl: TemplateNode, el: Element, leaves: RowLeaves | null = null) {
   if (!tmpl.subtreeEvents && !tmpl.blocks) return;
+  const held = tmpl.held;
+  if (held !== null && leaves !== null) {
+    for (let i = 0, at = tmpl.leafCount; i < held.length; i++, at++) (leaves[at] as Record<string, unknown>)[held[i]] = null;
+    return;
+  }
   const props = tmpl.eventProps;
   if (props !== null) {
     const target = el as unknown as Record<string, unknown>;
@@ -729,6 +754,30 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
   }
   tmpl.tracked = tracked;
   return true;
+}
+
+/** Collects the handler specs below `node` in patch order; false when one of its elements has tracked listeners. */
+function handlerSpecs(node: TemplateNode, specs: AttrSpec[]): boolean {
+  if (node.tracked) return false;
+  for (const slot of node.slots) {
+    if (slot.kind === SLOT_CHILD) {
+      if (!handlerSpecs(slot.child!, specs)) return false;
+    } else if (slot.kind === SLOT_ATTRS) {
+      for (const spec of slot.keys!) if (spec.kind === ATTR_EVENT && spec.prop) specs.push(spec);
+    }
+  }
+  return true;
+}
+
+/**
+ * After prepareSkeleton(): decides whether rows keep their handler elements
+ * (see TemplateNode.held). Call before the first openLeaves().
+ */
+export function holdHandlers(tmpl: TemplateNode) {
+  const specs: AttrSpec[] = [];
+  if (tmpl.blocks || !handlerSpecs(tmpl, specs)) return;
+  for (let i = 0; i < specs.length; i++) specs[i].hold = tmpl.leafCount + i;
+  tmpl.held = specs.map((spec) => spec.value as string);
 }
 
 /**
@@ -864,11 +913,13 @@ export function instantiateTemplate(
             case ATTR_EVENT: {
               if (typeof v !== "function") return false;
               const eventProperty = spec.value as string;
-              // Fresh clone, known property: a plain assignment. The slot
-              // program (eventProps) is what cleanup consults, so no
-              // per-element handler bookkeeping is needed.
-              if (spec.prop) (el as unknown as Record<string, unknown>)[eventProperty] = v;
-              else setEventAttribute(el as HTMLElement, eventProperty, v as EventListener);
+              // Fresh clone, known property: a plain assignment, with no
+              // listener record. Cleanup nulls it through the element kept
+              // in the row's leaves, or by walking the slot program.
+              if (spec.prop) {
+                (el as unknown as Record<string, unknown>)[eventProperty] = v;
+                if (spec.hold >= 0) leaves[spec.hold] = el;
+              } else setEventAttribute(el as HTMLElement, eventProperty, v as EventListener);
               break;
             }
             case ATTR_REACTIVE_CLASSNAME: {
@@ -1060,6 +1111,8 @@ export function adoptTemplateLeaves(
             if (!record) return false;
             cleanupReactiveElement(el);
             putLeaf(leaves, LEAF_ATTR, el, record, "");
+          } else if (spec.kind === ATTR_EVENT && spec.hold >= 0) {
+            leaves[spec.hold] = el;
           }
         }
         break;
@@ -1126,8 +1179,8 @@ export function adoptTemplateLeaves(
  * writes the DOM only on change. Resolver errors leave the previous value in
  * place (matching the notify passes' error tolerance).
  */
-export function flushRowLeaves(leaves: RowLeaves) {
-  for (let i = 0; i < leaves.length; i += LEAF_STRIDE) {
+export function flushRowLeaves(leaves: RowLeaves, count: number) {
+  for (let i = 0; i < count; i += LEAF_STRIDE) {
     if (leaves[i] === LEAF_ATTR) {
       updateAttributeRecord(leaves[i + 1] as Element, leaves[i + 2] as AttributeResolverRecord);
       continue;
