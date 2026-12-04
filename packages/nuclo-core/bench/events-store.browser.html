@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WeakMap vs symbol property</title>
+<body>
+<script>
+// Bookkeeping cost of tracking one listener record per element:
+// WeakMap<Element, record> (what nuclo does) vs el[SYMBOL] = record.
+const N = 100_000;
+const ROUNDS = 9;
+const TAGS = ['tr', 'td', 'a', 'button', 'div', 'span', 'input', 'li'];
+const SYM = Symbol('nuclo.events');
+const record = { name: 'click', kind: 0, handleEvent() {} };
+
+function make() {
+  const els = new Array(N);
+  for (let i = 0; i < N; i++) els[i] = document.createElement(TAGS[i % TAGS.length]);
+  return els;
+}
+
+function time(setup, run) {
+  const samples = [];
+  for (let r = 0; r < ROUNDS; r++) {
+    const state = setup();
+    const start = performance.now();
+    run(state);
+    samples.push(performance.now() - start);
+  }
+  samples.sort((a, b) => a - b);
+  return +((samples[ROUNDS >> 1] * 1e6) / N).toFixed(1); // median ns/element
+}
+
+let wm = new WeakMap();
+const trackWm = (els) => { for (let i = 0; i < N; i++) { const el = els[i]; if (wm.get(el) === undefined) wm.set(el, record); } };
+const trackSym = (els) => { for (let i = 0; i < N; i++) { const el = els[i]; if (el[SYM] === undefined) el[SYM] = record; } };
+const tracked = (track) => () => { const els = make(); track(els); return els; };
+let sink = 0;
+
+window.runBench = () => ({
+  // attach: probe, then store
+  attach_weakmap: time(make, trackWm),
+  attach_symbol: time(make, trackSym),
+  // same, with the real addEventListener call nuclo makes alongside it
+  attachWithListener_weakmap: time(make, (els) => { for (let i = 0; i < N; i++) { const el = els[i]; el.addEventListener('click', record); if (wm.get(el) === undefined) wm.set(el, record); } }),
+  attachWithListener_symbol: time(make, (els) => { for (let i = 0; i < N; i++) { const el = els[i]; el.addEventListener('click', record); if (el[SYM] === undefined) el[SYM] = record; } }),
+  // cleanup probe on elements that carry no handler (most removed elements)
+  probeMiss_weakmap: time(make, (els) => { for (let i = 0; i < N; i++) if (wm.get(els[i]) !== undefined) sink++; }),
+  probeMiss_symbol: time(make, (els) => { for (let i = 0; i < N; i++) if (els[i][SYM] !== undefined) sink++; }),
+  // cleanup on elements that carry one
+  release_weakmap: time(tracked(trackWm), (els) => { for (let i = 0; i < N; i++) { const el = els[i]; if (wm.get(el) !== undefined) wm.delete(el); } }),
+  release_symbol: time(tracked(trackSym), (els) => { for (let i = 0; i < N; i++) { const el = els[i]; if (el[SYM] !== undefined) el[SYM] = undefined; } }),
+  // side effect: ordinary DOM property access on elements, half of which were tracked
+  domAccess_afterWeakmap: time(() => { const els = make(); for (let i = 0; i < N; i += 2) wm.set(els[i], record); return els; },
+    (els) => { for (let i = 0; i < N; i++) { const el = els[i]; el.className = 'x'; if (el.firstChild !== null) sink++; } }),
+  domAccess_afterSymbol: time(() => { const els = make(); for (let i = 0; i < N; i += 2) els[i][SYM] = record; return els; },
+    (els) => { for (let i = 0; i < N; i++) { const el = els[i]; el.className = 'x'; if (el.firstChild !== null) sink++; } }),
+});
+
+// Retained heap per tracked element. Needs --enable-precise-memory-info and
+// a gc() to be exact; otherwise usedJSHeapSize is bucketed and this is rough.
+window.runMemory = async (mode, count = 400_000) => {
+  const settle = async () => { if (window.gc) window.gc(); await new Promise((r) => setTimeout(r, 400)); if (window.gc) window.gc(); };
+  const els = new Array(count);
+  for (let i = 0; i < count; i++) els[i] = document.createElement(TAGS[i % TAGS.length]);
+  await settle();
+  const before = performance.memory.usedJSHeapSize;
+  const map = new WeakMap();
+  if (mode === 'weakmap') for (let i = 0; i < count; i++) map.set(els[i], record);
+  else if (mode === 'symbol') for (let i = 0; i < count; i++) els[i][SYM] = record;
+  await settle();
+  const bytes = (performance.memory.usedJSHeapSize - before) / count;
+  window.keep = [els, map];
+  return { mode, bytesPerElement: +bytes.toFixed(1), preciseGc: !!window.gc };
+};
+</script>

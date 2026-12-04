@@ -13,87 +13,26 @@
  * - Returns a NodeModFn so it can be used like any other modifier.
  * - Produces no child node (returns void in the modifier body).
  * - Provides strong typing of the event object based on the DOM event name.
- * - Stores listener references in a WeakMap to prevent memory leaks.
- * - Listeners are automatically cleaned up when elements are garbage collected.
+ * - Listener records live on the element itself (see event-attributes.ts),
+ *   so they are released with it.
  */
 
-import { removeEventAttributes } from "./event-attributes";
+import { EVENT_LISTENER, EVENT_LISTENER_CAPTURE, trackListener, type ListenerRecord } from "./event-attributes";
 import { logError } from "../shared/errors";
 import { isBrowser } from "../shared/environment";
 import { registerMount, registerDestroy } from "./lifecycle";
 import { markEventModifier } from "./factory-meta";
 
+export { removeAllListeners } from "./event-attributes";
+
 type EventListenerOptions = boolean | AddEventListenerOptions;
-
-interface TrackedListener {
-  type: string;
-  wrapped: EventListener;
-  capture: boolean;
-}
-
-type TrackedListeners = TrackedListener | TrackedListener[];
-
-/**
- * Tracks attached listeners per element so removeAllListeners() can detach them.
- *
- * The common single-listener case stores its registration directly. An array
- * is allocated only when an element has multiple distinct listeners. A
- * registration belongs to the reusable modifier rather than an attachment, so
- * applying one modifier to many elements adds no per-element metadata objects.
- * Only the capture flag is retained because it is the sole option compared by
- * removeEventListener.
- */
-const elementListeners = new WeakMap<HTMLElement, TrackedListeners>();
-
-/**
- * Store listener info for an element to enable cleanup.
- */
-function trackListener(
-  element: HTMLElement,
-  info: TrackedListener,
-) {
-  const tracked = elementListeners.get(element);
-  if (!tracked) {
-    elementListeners.set(element, info);
-  } else if (Array.isArray(tracked)) {
-    if (!tracked.includes(info)) tracked.push(info);
-  } else if (tracked !== info) {
-    elementListeners.set(element, [tracked, info]);
-  }
-}
-
-/**
- * Detach a single tracked listener from the DOM.
- */
-function detachListener(
-  element: HTMLElement,
-  info: TrackedListener,
-) {
-  element.removeEventListener(info.type, info.wrapped, info.capture);
-}
-
-/**
- * Detaches every listener on()/nuclo attached to `element` (called when nuclo
- * removes the element).
- */
-export function removeAllListeners(element: HTMLElement) {
-  removeEventAttributes(element);
-  const tracked = elementListeners.get(element);
-  if (!tracked) return;
-  if (Array.isArray(tracked)) {
-    for (let i = 0; i < tracked.length; i++) detachListener(element, tracked[i]);
-  } else {
-    detachListener(element, tracked);
-  }
-  elementListeners.delete(element);
-}
 
 function noopEventModifier(_parent: ExpandedElement<ElementTagName>) {}
 
 /**
  * "mount"/"destroy" are pseudo-events: there is no native DOM event to
  * addEventListener for, so on()'s runtime dispatches them here instead of
- * through createTrackedListener(). See element/lifecycle.ts for what
+ * through a TrackedListener. See element/lifecycle.ts for what
  * registerMount()/registerDestroy() actually do and when the callback fires.
  */
 function createLifecycleModifier<TTagName extends ElementTagName>(
@@ -113,24 +52,34 @@ function createLifecycleModifier<TTagName extends ElementTagName>(
   };
 }
 
-function createTrackedListener<TTagName extends ElementTagName>(
-  type: string,
-  listener: TypedEventListener<HTMLElementTagNameMap[TTagName], Event>,
-  capture: boolean,
-): TrackedListener {
-  const wrapped = function(this: EventTarget, event: Event) {
-    const currentTarget = this as HTMLElementTagNameMap[TTagName];
+/**
+ * One record per on() call, shared by every element the modifier is applied
+ * to, and registered directly as the DOM listener (handleEvent lives on the
+ * prototype, so there is no wrapper closure per call). Only the capture flag
+ * survives from the options: it is the sole one removeEventListener compares.
+ */
+class TrackedListener implements ListenerRecord {
+  name: string;
+  listener: TypedEventListener<HTMLElement, Event>;
+  kind: ListenerRecord["kind"];
+
+  constructor(name: string, listener: TypedEventListener<HTMLElement, Event>, kind: ListenerRecord["kind"]) {
+    this.name = name;
+    this.listener = listener;
+    this.kind = kind;
+  }
+
+  handleEvent(event: Event) {
     try {
-      listener.call(
-        currentTarget,
-        event as Event & { currentTarget: HTMLElementTagNameMap[TTagName] },
+      // currentTarget is what `this` would be for a function listener.
+      this.listener.call(
+        event.currentTarget as HTMLElement,
+        event as Event & { currentTarget: HTMLElement },
       );
     } catch (error) {
-      logError(`Error in '${type}' listener`, error);
+      logError(`Error in '${this.name}' listener`, error);
     }
-  };
-
-  return { type, wrapped, capture };
+  }
 }
 
 /**
@@ -204,10 +153,10 @@ export function on<TTagName extends ElementTagName = ElementTagName>(
   // type is neither "mount" nor "destroy" past the check above, so listener
   // is really the TypedEventListener member of the union — TS can't narrow a
   // union on a check of a different parameter, hence the cast.
-  const info = createTrackedListener(
+  const record = new TrackedListener(
     type,
-    listener as TypedEventListener<HTMLElementTagNameMap[TTagName], Event>,
-    capture,
+    listener as TypedEventListener<HTMLElement, Event>,
+    capture ? EVENT_LISTENER_CAPTURE : EVENT_LISTENER,
   );
 
   // Marked so list() row templates can replay it on cloned rows instead of
@@ -220,9 +169,9 @@ export function on<TTagName extends ElementTagName = ElementTagName>(
 
     const el = parent as HTMLElementTagNameMap[TTagName];
 
-    el.addEventListener(type, info.wrapped, options);
+    el.addEventListener(type, record, options);
 
     // Track the listener so removeAllListeners() can detach it later.
-    trackListener(el, info);
+    trackListener(el, record);
   });
 }

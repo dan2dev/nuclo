@@ -18,8 +18,8 @@ describe("on utility listener detachment", () => {
     on("focus", vi.fn(), { capture: true, passive: true })(element, 0);
     removeAllListeners(element);
 
-    expect(removeSpy).toHaveBeenCalledWith("click", expect.any(Function), false);
-    expect(removeSpy).toHaveBeenCalledWith("focus", expect.any(Function), true);
+    expect(removeSpy).toHaveBeenCalledWith("click", expect.any(Object), false);
+    expect(removeSpy).toHaveBeenCalledWith("focus", expect.any(Object), true);
   });
 
   it("can detach listeners after the element leaves the document", () => {

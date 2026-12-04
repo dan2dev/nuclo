@@ -493,7 +493,7 @@ describe("list row-template cloning with on() event modifiers", () => {
     rows = rows.filter((r) => r.id !== 2);
     sync(runtime);
     expect(ids()).toEqual(["0", "4", "3", "1", "5"]);
-    expect(removeSpy).toHaveBeenCalledWith("click", expect.any(Function), false);
+    expect(removeSpy).toHaveBeenCalledWith("click", expect.any(Object), false);
     log.length = 0;
     click(removedAnchor);
     expect(log).toEqual([]);
