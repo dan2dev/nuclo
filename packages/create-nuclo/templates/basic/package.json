@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "nuclo": "^0.3.42"
+    "nuclo": "^0.3.43"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
