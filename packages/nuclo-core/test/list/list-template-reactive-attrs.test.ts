@@ -476,3 +476,119 @@ describe("static className + reactive className on one template element", () => 
     expect(all("div").map((el) => el.className)).toEqual(["base on", "base on"]);
   });
 });
+
+describe("ATTR_REACTIVE — style resolvers on template rows", () => {
+  interface Item {
+    id: number;
+    color: string | null;
+    width: string | null;
+  }
+  type Build = (parent: Element, index: number) => Element;
+  type Render = (item: Item) => ExpandedElement<"div">;
+
+  const makeItems = (n: number): Item[] =>
+    Array.from({ length: n }, (_, id) => ({ id, color: id % 2 ? "red" : "blue", width: `${id + 1}px` }));
+  /** The same rows built one by one outside a list: the normal path. */
+  const reference = (render: Render, items: Item[]) =>
+    items.map((item) => (render(item) as unknown as Build)(document.createElement("div"), 0).outerHTML);
+  const listed = () => Array.from(container.children, (el) => el.outerHTML);
+
+  it("clones rows, resolves the style per row and follows update()", () => {
+    const items = makeItems(4);
+    const render: Render = (item) => div({ style: () => ({ color: item.color, width: item.width }) }, String(item.id));
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeTruthy();
+    expect(listed()).toEqual(reference(render, items));
+    expect(all<HTMLElement>("div").map((el) => el.style.color)).toEqual(["blue", "red", "blue", "red"]);
+    for (const el of all("div")) expect(reactiveElementsByNode.has(el)).toBe(false);
+
+    for (const item of items) item.color = "green";
+    items[2]!.width = "9px";
+    update();
+    expect(listed()).toEqual(reference(render, items));
+    expect(runtime.template).toBeTruthy();
+  });
+
+  it("works on a nested child, next to static attributes and a reactive className", () => {
+    const items = makeItems(3);
+    const render: Render = (item) =>
+      div(
+        { id: `r${item.id}` },
+        span({ className: "cell" }, { className: () => (item.color === "red" ? "hot" : ""), style: () => ({ color: item.color }) }, "x"),
+      );
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeTruthy();
+    expect(listed()).toEqual(reference(render, items));
+    items[0]!.color = "red";
+    update();
+    expect(listed()).toEqual(reference(render, items));
+  });
+
+  it("does not hand the first row's style to a row whose resolver returns nothing", () => {
+    const items = makeItems(3);
+    const render: Render = (item) => div({ style: () => (item.id === 0 ? { color: "red" } : item.id === 1 ? null : undefined) });
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeTruthy();
+    expect(all("div").map((el) => el.getAttribute("style"))).toEqual(["color: red;", null, null]);
+  });
+
+  it("removes a property the resolver later sets to null, as the normal build does", () => {
+    const items = makeItems(2);
+    const render: Render = (item) => div({ style: () => ({ color: item.color }) });
+    createListRuntime(() => items, render, container as never, 0);
+    items[1]!.color = null;
+    update();
+    expect(all<HTMLElement>("div").map((el) => el.style.color)).toEqual(["blue", ""]);
+  });
+
+  it("applies a style object the resolver mutates in place", () => {
+    const shared = { color: "red" };
+    createListRuntime(() => makeItems(2), () => div({ style: () => shared }), container as never, 0);
+    shared.color = "blue";
+    update();
+    expect(all<HTMLElement>("div").map((el) => el.style.color)).toEqual(["blue", "blue"]);
+  });
+
+  it("keeps a row whose resolver throws, and styles it once it stops", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = true;
+    const items = makeItems(3);
+    const render: Render = (item) =>
+      div({
+        style: () => {
+          if (broken && item.id === 1) throw new Error("not yet");
+          return { color: item.color };
+        },
+      });
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeTruthy();
+    expect(all<HTMLElement>("div").map((el) => el.style.color)).toEqual(["blue", "", "blue"]);
+    broken = false;
+    update();
+    expect(all<HTMLElement>("div").map((el) => el.style.color)).toEqual(["blue", "red", "blue"]);
+  });
+
+  it("keeps the normal build next to a static style on the same element", () => {
+    const items = makeItems(3);
+    const render: Render = (item) => div({ style: { width: "1px" } }, { style: () => ({ color: item.color }) });
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeNull();
+    expect(listed()).toEqual(reference(render, items));
+  });
+
+  it("keeps the normal build for a style function that takes a parameter", () => {
+    const render = ((item: Item) => (div as (...mods: unknown[]) => unknown)({ style: (_x: unknown) => ({ color: item.color }) })) as Render;
+    const items = makeItems(2);
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeNull();
+    expect(listed()).toEqual(reference(render, items));
+  });
+
+  it("falls back when a later row has a style object instead of a resolver", () => {
+    const items = makeItems(3);
+    const render = ((item: Item) => div({ style: item.id === 1 ? { color: "red" } : () => ({ color: item.color }) })) as Render;
+    const runtime = createListRuntime(() => items, render, container as never, 0);
+    expect(runtime.template).toBeNull();
+    expect(listed()).toEqual(reference(render, items));
+  });
+});

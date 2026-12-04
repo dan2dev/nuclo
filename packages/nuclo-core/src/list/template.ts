@@ -22,13 +22,14 @@
  * build would (cloneNode never copies addEventListener listeners, so the
  * skeleton itself stays listener-free).
  *
- * Reactive attributes (`{ title: () => … }`) are record-owned leaves like
- * reactive text; a static style object is assigned to each clone. A resolver
+ * Reactive attributes (`{ title: () => … }`, a `style` resolver included) are
+ * record-owned leaves like reactive text; a static style object is assigned
+ * to each clone. A resolver
  * returning a css()/cx() result (`() => cx(…)`) is a reactive className leaf.
  * A reactive className may follow one static className on the same element:
  * each row then merges the two exactly as the normal build does.
  *
- * Any construct outside the supported shape (reactive style, on("mount") /
+ * Any construct outside the supported shape (on("mount") /
  * on("destroy") and other arbitrary NodeModFns, nested list()/when(), node
  * children, text resolvers returning non-primitives, the same attribute key
  * set by two attribute objects of one element, SVG) bails to the normal build path —
@@ -40,7 +41,7 @@
 import { getFactoryMods, getFactoryTag, isEventModifier } from "../element/factory-meta";
 import { applyAttributes, setAttributeValue } from "../element/attributes";
 import { eventAttributeToProperty, setEventAttribute } from "../element/event-attributes";
-import { assignInlineStyles } from "../element/inline-style";
+import { applyReactiveStyle, assignInlineStyles } from "../element/inline-style";
 import { removeAllListeners } from "../element/events";
 import { hasClassTokens, mergedClassName } from "../element/class-name";
 import { isClassNameOnlyObject } from "../element/modifiers";
@@ -340,8 +341,12 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         }
         const vt = typeof v;
         if (key === "style") {
-          // A style object is assigned to each clone. A reactive (function)
-          // style keeps the normal path.
+          // A style resolver is a reactive attribute with its own applier;
+          // a style object is assigned to each clone.
+          if (vt === "function" && (v as () => unknown).length === 0) {
+            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, value: undefined });
+            continue;
+          }
           if (vt !== "object") return null;
           specs.push({ key, kind: ATTR_STYLE, prop: false, cloned: false, value: undefined });
           continue;
@@ -718,7 +723,7 @@ export function instantiateTemplate(
               if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
               // Same record and same apply as the normal build, owned by the
               // row instead of the global registry.
-              const record = createAttributeRecord(spec.key, v as () => unknown, setAttributeValue);
+              const record = createAttributeRecord(spec.key, v as () => unknown, spec.key === "style" ? applyReactiveStyle : setAttributeValue);
               updateAttributeRecord(el, record);
               putLeaf(leaves, LEAF_ATTR, el, record, "");
               break;

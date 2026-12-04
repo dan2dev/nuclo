@@ -27,7 +27,7 @@ export function assignInlineStyles<TTagName extends ElementTagName>(
   }
 }
 
-function applyReactiveStyle(element: Element, _key: string, styles: unknown) {
+export function applyReactiveStyle(element: Element, _key: string, styles: unknown) {
   assignInlineStyles(element as unknown as ExpandedElement, styles as StyleAssignment | null | undefined);
 }
 

@@ -197,7 +197,7 @@ describe("list row-template cloning", () => {
     }
   });
 
-  it("falls back to normal builds for unsupported shapes (reactive style)", () => {
+  it("templates rows with a reactive style", () => {
     const rows: Row[] = [
       { id: 0, label: "a" },
       { id: 1, label: "b" },
@@ -208,7 +208,7 @@ describe("list row-template cloning", () => {
       container as never,
       0,
     );
-    expect(runtime.template).toBeNull();
+    expect(runtime.template).toBeTruthy();
     const divs = container.querySelectorAll("div");
     expect(divs.length).toBe(2);
     expect(divs[0].style.color).toBe("red");
