@@ -257,4 +257,42 @@ describe("real GC — region registry", () => {
     expect(document.querySelectorAll("#a").length).toBe(1);
     expect(document.querySelectorAll("#b").length).toBe(0);
   });
+
+  /**
+   * A router's layer stack over a latest region: every row is a view's anchor,
+   * and all but the newest are hidden, held only by the region's runtime.
+   */
+  function stackLayersAndClose(): WeakRef<Node>[] {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let pages = [0];
+
+    const root = render(
+      div(
+        div({ id: "host" }, region({ id: "main" })),
+        ul(list(() => pages, (n) => into("main", section({ id: `page-${n}` }, `page ${n}`)))),
+      ),
+      container,
+    );
+    for (let n = 1; n < 16; n++) {
+      pages = [...pages, n];
+      update();
+    }
+    const [host, rows] = (root as unknown as Element).children;
+    // Every anchor between the list's markers, and the one page on screen.
+    const refs = [...rows.childNodes].slice(1, -1).map((anchor) => new WeakRef(anchor));
+    refs.push(new WeakRef(host.children[0]));
+
+    pages = [];
+    update();
+    return refs;
+  }
+
+  itGc("collects every stacked layer of a latest region once its rows go", async () => {
+    const refs = stackLayersAndClose();
+    expect(refs).toHaveLength(17);
+    await collectGarbage();
+
+    expect(refs.filter((r) => r.deref())).toEqual([]);
+  });
 });

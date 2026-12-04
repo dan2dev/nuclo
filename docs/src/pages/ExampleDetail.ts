@@ -52,9 +52,9 @@ function closeExamples(layer: Layer, from: ExampleSource) {
   else void router.go(href(from === "docs" ? "/docs" : "/examples"));
 }
 
-/** Prev/next: another layer when stacked (Back steps through them), a sibling route on a direct load. */
+/** Prev/next: the same layer with another example in it (Back still closes the modal), a sibling route on a direct load. */
 function stepTo(layer: Layer, from: ExampleSource, id: string) {
-  if (layer.depth > 0) void layer.push(exampleHref(id, from));
+  if (layer.depth > 0) void layer.replace(exampleHref(id, from));
   else void router.go(exampleHref(id, from));
 }
 

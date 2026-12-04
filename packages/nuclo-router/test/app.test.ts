@@ -5,8 +5,8 @@
 import { describe, it, expect } from "vitest";
 import "nuclo";
 import { renderToString } from "nuclo/ssr";
-import { createRouter, type PageComponent, type Route } from "../src/index";
-import { flush, mount, useRouterEnv } from "./helpers";
+import { createRouter, type Layer, type PageComponent, type Route } from "../src/index";
+import { flush, mount, useRouterEnv, waitFor } from "./helpers";
 
 const routes = useRouterEnv();
 
@@ -15,7 +15,20 @@ const About: PageComponent = () => div({ id: "about" }, h1("About"));
 const Modal: PageComponent = (_ctx, { layer }) =>
   div({ id: "modal" }, button({ id: "close", onClick: () => layer.close() }, "close"));
 
-const table = { "/": () => Home, "/about": () => About, "/modal": () => Modal };
+let stay = false;
+let stepLayer: Layer | undefined;
+const Step: PageComponent = (ctx, { layer, beforeLeave }) => {
+  stepLayer = layer;
+  beforeLeave(() => !stay);
+  const n = Number(ctx.params.n);
+  return div(
+    { id: `step-${n}` },
+    button({ id: "next", onClick: () => void layer.replace(`/steps/${n + 1}`) }, "next"),
+    button({ id: "done", onClick: () => layer.close(ctx.params.n) }, "done"),
+  );
+};
+
+const table = { "/": () => Home, "/about": () => About, "/modal": () => Modal, "/steps/:n": () => Step };
 
 let router = createRouter(table, { preload: false });
 
@@ -77,6 +90,77 @@ describe("render(App) in the browser", () => {
     container.querySelector<HTMLButtonElement>("#close")!.click();
     await pending;
     expect(outlet(container)).toEqual(["home"]);
+  });
+
+  it("drops a push() still loading when the layer it came from closes", async () => {
+    await start("/");
+    const container = mount();
+    render(App, container);
+
+    void router.push("/modal");
+    await flush();
+    expect(outlet(container)).toEqual(["home", "modal"]);
+
+    // Next, then Escape before the next page landed: the close wins.
+    const overtaken = router.push("/about");
+    container.querySelector<HTMLButtonElement>("#close")!.click();
+    expect(await overtaken).toBeUndefined();
+    await waitFor(() => router.depth === 1);
+    await flush();
+
+    expect(outlet(container)).toEqual(["home"]);
+    expect(router.path).toBe("/");
+  });
+
+  it("replaces the top layer in place: same depth, same history entry, same push()", async () => {
+    await start("/");
+    const container = mount();
+    render(App, container);
+    const home = container.querySelector("#home")!;
+
+    const pending = router.push("/steps/1");
+    await flush();
+    const entries = window.history.length;
+    container.querySelector<HTMLButtonElement>("#next")!.click();
+    await flush();
+    container.querySelector<HTMLButtonElement>("#next")!.click();
+    await flush();
+
+    expect(outlet(container)).toEqual(["home", "step-3"]);
+    expect(container.querySelector("#home")).toBe(home);
+    expect(router.depth).toBe(2);
+    expect(router.path).toBe("/steps/3");
+    expect(window.location.pathname).toBe("/steps/3");
+    expect(window.history.length).toBe(entries);
+
+    // The push() that opened the first step resolves with what the last one closes with.
+    container.querySelector<HTMLButtonElement>("#done")!.click();
+    expect(await pending).toBe("3");
+    expect(outlet(container)).toEqual(["home"]);
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("keeps the layer when its guard refuses a replace()", async () => {
+    await start("/");
+    const container = mount();
+    render(App, container);
+    void router.push("/steps/1");
+    await flush();
+
+    stay = true;
+    container.querySelector<HTMLButtonElement>("#next")!.click();
+    await flush();
+    expect(outlet(container)).toEqual(["home", "step-1"]);
+    stay = false;
+  });
+
+  it("rejects a replace() that matches nothing", async () => {
+    await start("/");
+    render(App, mount());
+    void router.push("/steps/1");
+    await flush();
+
+    await expect(stepLayer!.replace("https://elsewhere.test/")).rejects.toThrow(/replace\(.*no route matches/);
   });
 
   it("reads the Route start() returned", async () => {

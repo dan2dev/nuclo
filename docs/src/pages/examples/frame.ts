@@ -1,8 +1,8 @@
 /**
  * The examples modal frame: a backdrop, a panel, a bar and a body. The app
  * shell builds it once while an example route is active, and each example
- * page fills its two regions with into(). Stepping to another example pushes
- * another page, so only the regions' content changes; the frame stays.
+ * page fills its two regions with into(). Stepping to another example replaces
+ * the layer's page, so only the regions' content changes; the frame stays.
  */
 import { router } from "../../router.ts";
 import { es } from "./styles.ts";

@@ -55,6 +55,12 @@ export interface Layer {
   readonly depth: number;
   /** Opens another layer on top and resolves with what it closes with. */
   push<T = unknown>(href: string): Promise<T | undefined>;
+  /**
+   * Swaps this layer's page for another route in place: same depth, same history entry, and the push() that
+   * opened it now resolves when the new page closes. Only the top layer can; at depth 0 it is
+   * `go(href, { replace: true })`. Rejects on no match or a failed module.
+   */
+  replace(href: string): Promise<void>;
   /** Closes this layer and every one above it, resolving the push() that opened it. No-op at depth 0. */
   close(result?: unknown): void;
 }
@@ -512,6 +518,7 @@ export function createRouter(table: RouteTable, options: RouterOptions = {}): Ro
         layer: {
           depth,
           push: <T,>(href: string) => pushLayer(href) as Promise<T | undefined>,
+          replace: (href: string) => replaceLayer(depth, href),
           close: (result?: unknown) => closeLayer(depth, result),
         },
       };
@@ -536,6 +543,8 @@ export function createRouter(table: RouteTable, options: RouterOptions = {}): Ro
     function trimTo(length: number): void {
       const discarded = slot.splice(length);
       current = slot[slot.length - 1];
+      // A push() or go() still loading was asked for from a layer that is gone: it must not land over what is left.
+      generation++;
       pendingPath = null;
       update();
       settleAll(discarded);
@@ -652,11 +661,19 @@ export function createRouter(table: RouteTable, options: RouterOptions = {}): Ro
       commit(kept, fresh, parsed.ctx, mode, href);
     }
 
-    async function pushLayer(raw: string): Promise<unknown> {
-      if (!isBrowser || stopped) return undefined;
+    /**
+     * The page a push() or a layer's replace() is about to show, loaded: nothing when a guard of `leaving`
+     * kept its page, or when another navigation overtook this one. `method` names the caller in the error.
+     */
+    async function loadLayer(raw: string, method: string, leaving: readonly Instance[] = []): Promise<{ href: string; ctx: RouteContext; resolved: Level[] } | undefined> {
       const href = abs(raw);
       const parsed = parse(href);
-      if (!parsed) throw new Error(`nuclo-router: push("${raw}") — no route matches it`);
+      if (!parsed) throw new Error(`nuclo-router: ${method}("${raw}") — no route matches it`);
+      if (guarded(leaving)) {
+        const before = generation;
+        const stay = !(await mayLeave(leaving, parsed.ctx));
+        if (stopped || generation !== before || stay) return undefined;
+      }
       const mine = ++generation;
       // A layer renders the matched page alone: its layouts are already in the row beneath.
       const wait = (): void => {
@@ -679,20 +696,49 @@ export function createRouter(table: RouteTable, options: RouterOptions = {}): Ro
       // Overtaken by a navigation, or retired: open nothing.
       if (stopped || generation !== mine) return undefined;
       pendingPath = null;
-      const entry = pushEntry(resolved);
-      current = entry;
       error = null;
+      return { href, ctx: parsed.ctx, resolved };
+    }
+
+    async function pushLayer(raw: string): Promise<unknown> {
+      if (!isBrowser || stopped) return undefined;
+      const loaded = await loadLayer(raw, "push");
+      if (!loaded) return undefined;
+      const entry = pushEntry(loaded.resolved);
+      current = entry;
       // History once the layer is on screen, so a failed push leaves the URL alone. Back now closes this layer.
-      land(href, "pushState", { [DEPTH_KEY]: entry.layer.depth, [INDEX_KEY]: ++index });
-      onNavigate?.(parsed.ctx, "layer");
+      land(loaded.href, "pushState", { [DEPTH_KEY]: entry.layer.depth, [INDEX_KEY]: ++index });
+      onNavigate?.(loaded.ctx, "layer");
       return new Promise((settle) => {
         entry.settle = settle;
       });
     }
 
+    /** A layer's replace(): a new row in the old one's place, on the old one's history entry. */
+    async function replaceLayer(depth: number, raw: string): Promise<void> {
+      if (!isBrowser || stopped) return;
+      if (depth === 0) return navigate(raw, "replace");
+      // ponytail: only the top layer; one beneath would have to walk history back over those above it first.
+      if (depth !== slot.length - 1) return;
+      const old = slot[depth];
+      const loaded = await loadLayer(raw, "replace", levels(old));
+      // Any close or navigation since bumped the generation, so `old` is still the top row here.
+      if (!loaded) return;
+      const entry = makeEntry(loaded.resolved, depth);
+      // The push() that opened this place is still waiting: it resolves with what the new page closes with.
+      entry.settle = old.settle;
+      old.settle = undefined;
+      slot[depth] = entry;
+      current = entry;
+      land(loaded.href, "replaceState", { [DEPTH_KEY]: depth, [INDEX_KEY]: index });
+      onNavigate?.(loaded.ctx, "replace");
+    }
+
     /** close() records the result and walks history back, so Back and close() are one code path. */
     function closeLayer(depth: number, result: unknown): void {
       if (!isBrowser || stopped || depth < 1 || depth >= slot.length) return;
+      // Closing overtakes a push() still loading, now: history.go() below only reports back a task later.
+      generation++;
       slot[depth].result = result;
       const steps = slot.length - depth;
       if (steps < window.history.length - (last - index)) return window.history.go(-steps);

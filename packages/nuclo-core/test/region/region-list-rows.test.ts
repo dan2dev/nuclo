@@ -98,6 +98,37 @@ describe("list() rows that are views", () => {
     expect(container.querySelectorAll("#first").length).toBe(0);
   });
 
+  it("closes a stack of layers in a latest region without building any of them again", () => {
+    const builds: string[] = [];
+    const Layer = (name: string) =>
+      into("main", div({ id: name }, () => {
+        builds.push(name);
+        return name;
+      }));
+    let pages = ["a"];
+    render(
+      div(
+        div({ id: "main-host" }, region({ id: "main" })),
+        ul({ id: "rows" }, list(() => pages, (name) => Layer(name))),
+      ),
+      container,
+    );
+    for (const name of ["b", "c", "d"]) {
+      pages = [...pages, name];
+      update();
+    }
+    expect(idsIn()).toEqual(["d"]);
+    expect(container.querySelector("#rows")!.childNodes).toHaveLength(6);
+    builds.length = 0;
+
+    // The whole stack at once: the hidden layers leave without a rebuild.
+    pages = [];
+    update();
+    expect(idsIn()).toEqual([]);
+    expect(builds).toEqual([]);
+    expect(container.querySelector("#rows")!.childNodes).toHaveLength(2);
+  });
+
   it("falls back to `empty` when the list is cleared in bulk", () => {
     let pages = ["a", "b", "c"];
     render(

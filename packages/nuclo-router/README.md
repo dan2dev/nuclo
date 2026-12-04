@@ -469,6 +469,7 @@ Where a page sits in the stack, and its way out.
 | --- | --- |
 | `depth` | 0 for the base page, 1 and up for pushed layers |
 | `push(href)` | open another layer from inside a page, same as `Route.push()` |
+| `replace(href)` | swap this layer's page for another route in place: same depth, same history entry, and the `push()` that opened it resolves when the new page closes. Top layer only; at depth 0 it is `go(href, { replace: true })`. |
 | `close(result?)` | close this layer and everything above it, resolving the `push()` that opened it. No argument means dismissed. A no-op at depth 0. |
 
 ### Types
