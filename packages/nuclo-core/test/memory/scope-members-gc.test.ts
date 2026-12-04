@@ -24,7 +24,8 @@ describe("scope member sets — real GC", () => {
   itGc("rows, branches and leaves removed from a live root are collected and swept", async () => {
     let items = Array.from({ length: 200 }, (_, i) => ({ i, on: true }));
     const root = render(
-      div(scope("live"), ul(list(() => items, (it) => li({ title: () => `${it.i}` }, when(() => it.on, b(() => `${it.i}`))))))
+      // The rows are template clones; the when() content is what registers.
+      div(scope("live"), ul(list(() => items, (it) => li(when(() => it.on, b({ title: () => `${it.i}` }, () => `${it.i}`))))))
     ) as unknown as Element;
     update("live");
     const ul0 = root.firstChild as HTMLElement;

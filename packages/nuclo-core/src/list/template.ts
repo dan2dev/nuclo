@@ -29,8 +29,12 @@
  * A reactive className may follow one static className on the same element:
  * each row then merges the two exactly as the normal build does.
  *
+ * A when() block is not part of the skeleton: each clone renders its own, in
+ * place, through the normal build (see SLOT_WHEN). Its content is whatever
+ * the row's render function gave it, rebuilt out of real factories.
+ *
  * Any construct outside the supported shape (on("mount") /
- * on("destroy") and other arbitrary NodeModFns, nested list()/when(), node
+ * on("destroy") and other arbitrary NodeModFns, nested list(), node
  * children, text resolvers returning non-primitives, the same attribute key
  * set by two attribute objects of one element, SVG) bails to the normal build path —
  * the template is per-list state, so unsupported lists simply never activate
@@ -46,6 +50,8 @@ import { removeAllListeners } from "../element/events";
 import { hasClassTokens, mergedClassName } from "../element/class-name";
 import { isClassNameOnlyObject } from "../element/modifiers";
 import { isNode } from "../shared/type-guards";
+import { cleanupNodeTree } from "../shared/dom";
+import { getWhenBuilder } from "../when/builder";
 import { cleanupReactiveElement, cleanupReactiveTextNode, reactiveElementsByNode, type AttributeResolverRecord } from "../update/registry";
 import { createAttributeRecord, updateAttributeRecord } from "../update/reactive-attributes";
 import { toText } from "../update/reactive-text";
@@ -87,6 +93,12 @@ export const SLOT_NULL = 4;
 export const SLOT_EVENT = 5;
 /** A zero-arity modifier returning a css()/cx() result: a reactive className, no node. */
 export const SLOT_CLASS = 6;
+/**
+ * A when() block. The skeleton holds nothing for it: every clone renders the
+ * row's own block at its place among the children, exactly as the normal
+ * build would, and update() keeps it current like any other when().
+ */
+export const SLOT_WHEN = 7;
 
 export const ATTR_STATIC = 0;
 export const ATTR_EVENT = 1;
@@ -121,10 +133,16 @@ export interface TemplateSlot {
   keys: AttrSpec[] | null;
   /** SLOT_CHILD only. */
   child: TemplateNode | null;
+  /**
+   * Child nodes the slots before this one produce: what the normal build
+   * adds to the element's own index for this modifier (a when() block's
+   * marker and a child's own modifiers are numbered from it).
+   */
+  at: number;
 }
 
 function slot(kind: number, keys: AttrSpec[] | null = null, child: TemplateNode | null = null): TemplateSlot {
-  return { kind, keys, child };
+  return { kind, keys, child, at: 0 };
 }
 
 export interface TemplateNode {
@@ -156,6 +174,8 @@ export interface TemplateNode {
    * slots instead — see buildStaticRow().
    */
   pristine: boolean;
+  /** A when() block sits in this subtree: cleanup has its content to visit. */
+  blocks: boolean;
   /**
    * Index of the attribute slot holding this element's static className when
    * a reactive className is merged with it; -1 when a reactive className is
@@ -312,7 +332,13 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         slots.push(slot(SLOT_EVENT));
         continue;
       }
-      // on("mount"/"destroy"), when()/list() blocks, arbitrary NodeModFns.
+      // A when() block whose content only produces nodes (see realContent()).
+      // Not in a <select>: its value waits for options a block may bring.
+      if (tag !== "select" && getWhenBuilder(mod)?.realized(true)) {
+        slots.push(slot(SLOT_WHEN));
+        continue;
+      }
+      // on("mount"/"destroy"), list() blocks, arbitrary NodeModFns.
       return null;
     }
 
@@ -397,16 +423,29 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
   let events = false;
   let subtreeEvents = false;
   let pristine = false;
+  let blocks = false;
   let leafCount = 0;
   let lastNode = -1;
+  let produced = 0;
   for (let i = 0; i < slots.length; i++) {
     const s = slots[i];
-    if (s.kind === SLOT_TEXT || s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CHILD) lastNode = i;
+    s.at = produced;
+    if (s.kind === SLOT_TEXT || s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CHILD) {
+      lastNode = i;
+      produced++;
+    }
     if (s.kind === SLOT_EVENT) events = true;
     else if (s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CLASS) leafCount += LEAF_STRIDE;
-    else if (s.kind === SLOT_CHILD) {
+    else if (s.kind === SLOT_WHEN) {
+      // The first row's block must not be cloned into every row: the
+      // skeleton is built from the static slots, which leave it out.
+      produced++;
+      blocks = true;
+      pristine = true;
+    } else if (s.kind === SLOT_CHILD) {
       subtreeEvents ||= s.child!.subtreeEvents;
       pristine ||= s.child!.pristine;
+      blocks ||= s.child!.blocks;
       leafCount += s.child!.leafCount;
     } else if (s.kind === SLOT_ATTRS) {
       for (let k = 0; k < s.keys!.length; k++) {
@@ -420,7 +459,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     }
   }
   // `tracked` starts conservative; prepareSkeleton() narrows it.
-  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine, classBase };
+  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine, blocks, classBase };
 }
 
 /**
@@ -467,22 +506,39 @@ export function buildStaticRow(tmpl: TemplateNode, mods: readonly unknown[]): El
       case SLOT_CHILD:
         el.appendChild(buildStaticRow(slot.child!, getFactoryMods(mods[i])!));
         break;
-      // SLOT_NULL / SLOT_EVENT: no node produced
+      // SLOT_NULL / SLOT_EVENT: no node produced. SLOT_WHEN: left out, each
+      // clone renders its own.
     }
   }
   return el;
 }
 
+const isWhenStart = (node: Node) => node.nodeType === 8 && (node as Comment).data.startsWith("when-start-");
+
+/** The end marker of the when() block starting at `start`; blocks nested in its content are siblings too. */
+function whenEnd(start: Node) {
+  let depth = 0;
+  for (let node = start.nextSibling; node !== null; node = node.nextSibling) {
+    if (node.nodeType !== 8) continue;
+    if ((node as Comment).data === "when-end") {
+      if (depth === 0) return node;
+      depth--;
+    } else if (isWhenStart(node)) depth++;
+  }
+  return null;
+}
+
 /**
  * Releases a template row's event handlers before its DOM is dropped — the
  * only bookkeeping a template row holds outside its record. Its reactive
- * leaves are record-owned, and analysis bails on lifecycle hooks, nested
+ * leaves are record-owned, and analysis bails on lifecycle hooks, list()
  * blocks and anything else cleanupNodeTree() would have to visit, so the
  * walk follows the slot program straight to the event-carrying elements and
  * skips every subtree without one — instead of a WeakMap probe per node.
+ * A when() block's content is built normally and cleaned up the normal way.
  */
 export function cleanupTemplateRow(tmpl: TemplateNode, el: Element) {
-  if (!tmpl.subtreeEvents) return;
+  if (!tmpl.subtreeEvents && !tmpl.blocks) return;
   const props = tmpl.eventProps;
   if (props !== null) {
     const target = el as unknown as Record<string, unknown>;
@@ -501,9 +557,23 @@ export function cleanupTemplateRow(tmpl: TemplateNode, el: Element) {
         child = child.nextSibling;
         break;
       case SLOT_CHILD:
-        if (slot.child!.subtreeEvents) cleanupTemplateRow(slot.child!, child as Element);
+        cleanupTemplateRow(slot.child!, child as Element);
         child = child.nextSibling;
         break;
+      case SLOT_WHEN: {
+        // Everything from the start marker to the end marker, markers
+        // included. The block was moved or removed by hand: stop here.
+        const end = isWhenStart(child) ? whenEnd(child) : null;
+        if (end === null) return;
+        const after: Node | null = end.nextSibling;
+        while (child !== after && child !== null) {
+          // A destroy callback may detach the node it runs for.
+          const next: Node | null = child.nextSibling;
+          cleanupNodeTree(child);
+          child = next;
+        }
+        break;
+      }
       // SLOT_ATTRS / SLOT_NULL / SLOT_EVENT: no node produced
     }
   }
@@ -654,6 +724,8 @@ export function instantiateTemplate(
   mods: readonly unknown[],
   el: Element,
   leaves: RowLeaves,
+  /** The index the normal build would call this element's factory with (the row's index, for the root). */
+  index: number,
 ) {
   const slots = tmpl.slots;
   if (mods.length !== slots.length) return false;
@@ -777,8 +849,18 @@ export function instantiateTemplate(
         if (childMods === undefined) return false;
         if (getFactoryTag(mod) !== slot.child!.tag) return false;
         if (!child) return false;
-        if (!instantiateTemplate(slot.child!, childMods, child as Element, leaves)) return false;
+        if (!instantiateTemplate(slot.child!, childMods, child as Element, leaves, index + slot.at)) return false;
         if (i < lastNode) child = child.nextSibling;
+        break;
+      }
+
+      case SLOT_WHEN: {
+        // The row's own block, content rebuilt out of real factories, rendered
+        // ahead of the next templated child. A throw leaves like the normal
+        // build's would.
+        const builder = getWhenBuilder(mod)?.realized(true);
+        if (!builder) return false;
+        builder.render(el as unknown as ExpandedElement, index + slot.at, i < lastNode ? child : null);
         break;
       }
 
@@ -900,6 +982,14 @@ export function adoptTemplateLeaves(
         if (!child) return false;
         if (!adoptTemplateLeaves(slot.child!, childMods, child as Element, leaves)) return false;
         child = child.nextSibling;
+        break;
+      }
+
+      case SLOT_WHEN: {
+        // Built and registered by the normal build: only stepped over.
+        const end = child && isWhenStart(child) ? whenEnd(child) : null;
+        if (end === null) return false;
+        child = end.nextSibling;
         break;
       }
 

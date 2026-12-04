@@ -162,8 +162,9 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
       const clone = template.skeleton.cloneNode(true) as Element;
       const outer = leafCursor();
       const leaves = openLeaves(template.tmpl);
+      const mark = mountQueueMark();
       try {
-        if (getFactoryTag(result) === template.tmpl.tag && instantiateTemplate(template.tmpl, mods, clone, leaves)) {
+        if (getFactoryTag(result) === template.tmpl.tag && instantiateTemplate(template.tmpl, mods, clone, leaves, index)) {
           runtime.lastRenderLeaves = leaves;
           return clone as unknown as ExpandedElement<TTagName>;
         }
@@ -171,8 +172,10 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
         restoreLeafCursor(outer);
       }
       // Heterogeneous rows: deactivate and rebuild this row normally. The
-      // abandoned clone is disconnected and unregistered — plain garbage.
+      // abandoned clone is disconnected and unregistered — plain garbage,
+      // once whatever a when() block built in it is kept from mounting.
       // (lastRenderLeaves is already null from the top of this call.)
+      cancelMountsSince(mark);
       runtime.template = null;
       return rebuildRowNormally(runtime, item, index);
     } else if (template === undefined) {

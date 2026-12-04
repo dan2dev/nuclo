@@ -17,6 +17,22 @@ export const FACTORY_MODS = Symbol("nuclo.factory.mods");
  * exactly as the normal build path would.
  */
 export const EVENT_MODIFIER = Symbol("nuclo.event.modifier");
+/** Prefix of a metadata-only SVG factory's tag: the tag name alone does not tell `a` from SVG's `a`. */
+export const SVG_TAG_PREFIX = "svg:";
+const METADATA_ONLY = Symbol("nuclo.factory.metadataOnly");
+const SVG_FACTORY = Symbol("nuclo.factory.svg");
+
+/**
+ * A real SVG factory carries no tag or modifiers (rows containing SVG are
+ * never cloned), only this: when() content has to tell it from a resolver.
+ */
+export function markSvgFactory(factory: object) {
+  (factory as { [SVG_FACTORY]?: boolean })[SVG_FACTORY] = true;
+}
+
+export function isSvgFactory(fn: unknown) {
+  return (fn as { [SVG_FACTORY]?: boolean })[SVG_FACTORY] === true;
+}
 let metadataOnlyFactoryDepth = 0;
 
 /**
@@ -34,9 +50,19 @@ let metadataOnlyPoolIndex = 0;
 
 export function acquireMetadataOnlyFactory(): () => null {
   if (metadataOnlyPoolIndex >= metadataOnlyStubPool.length) {
-    metadataOnlyStubPool.push(() => null);
+    const stub = () => null;
+    (stub as { [METADATA_ONLY]?: boolean })[METADATA_ONLY] = true;
+    metadataOnlyStubPool.push(stub);
   }
   return metadataOnlyStubPool[metadataOnlyPoolIndex++]!;
+}
+
+/**
+ * True for a pooled metadata-only factory: it builds nothing, and its tag and
+ * modifiers are only there until its row has been read.
+ */
+export function isMetadataOnlyFactory(fn: unknown) {
+  return (fn as { [METADATA_ONLY]?: boolean })[METADATA_ONLY] === true;
 }
 
 interface TaggedFactory {
