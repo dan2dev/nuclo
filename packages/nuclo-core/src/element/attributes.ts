@@ -70,7 +70,7 @@ export function forgetSelectValue(el: Element) {
  * Returns false when the write did not take (see setSelectValue), which keeps
  * a reactive value from being cached until it does.
  */
-function setAttributeValue(
+export function setAttributeValue(
   el: Element,
   key: string,
   v: unknown,

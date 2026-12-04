@@ -19,7 +19,7 @@ import type { ListRuntime, ListItemRecord } from "./types";
 import { all, membersOf, track, LIST_KIND, type UpdateScope } from "../update/scope";
 import { isBrowser } from "../shared/environment";
 import { getFactoryMods, getFactoryTag, withMetadataOnlyFactories, getMetadataOnlyFactoryCheckpoint, releaseMetadataOnlyFactories } from "../element/factory-meta";
-import { analyzeFactory, prepareSkeleton, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
+import { analyzeFactory, buildStaticRow, prepareSkeleton, instantiateTemplate, adoptTemplateLeaves, flushRowLeaves, cleanupTemplateRow, openLeaves, leafCursor, restoreLeafCursor } from "./template";
 import { mountQueueMark, cancelMountsSince } from "../element/lifecycle";
 import { isViewAnchor } from "../region/runtime";
 import { logError } from "../shared/errors";
@@ -133,7 +133,7 @@ function renderItemWithTemplate<TItem, TTagName extends ElementTagName>(
         const tmpl = tag ? analyzeFactory(tag, mods) : null;
         const el = toRowElement(result, runtime.host, index);
         if (tmpl && el) {
-          const skeleton = (el as unknown as Node).cloneNode(true) as Element;
+          const skeleton = (tmpl.pristine ? buildStaticRow(tmpl, mods) : (el as unknown as Node)).cloneNode(true) as Element;
           if (!prepareSkeleton(tmpl, skeleton)) {
             runtime.template = null;
             return el;

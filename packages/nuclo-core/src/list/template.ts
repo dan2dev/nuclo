@@ -22,24 +22,32 @@
  * build would (cloneNode never copies addEventListener listeners, so the
  * skeleton itself stays listener-free).
  *
- * Any construct outside the supported shape (style objects, on("mount") /
+ * Reactive attributes (`{ title: () => … }`) are record-owned leaves like
+ * reactive text; a static style object is assigned to each clone.
+ *
+ * Any construct outside the supported shape (reactive style, on("mount") /
  * on("destroy") and other arbitrary NodeModFns, nested list()/when(), node
- * children, resolvers returning non-primitives, the same attribute key set by
- * two attribute objects of one element, SVG) bails to the normal build path —
+ * children, text resolvers returning non-primitives, the same attribute key
+ * set by two attribute objects of one element, SVG) bails to the normal build path —
  * the template is per-list state, so unsupported lists simply never activate
  * it. A per-row shape mismatch (heterogeneous render output) deactivates the
  * template for that list and rebuilds the row normally.
  */
 
 import { getFactoryMods, getFactoryTag, isEventModifier } from "../element/factory-meta";
+import { applyAttributes, setAttributeValue } from "../element/attributes";
 import { eventAttributeToProperty, setEventAttribute } from "../element/event-attributes";
+import { assignInlineStyles } from "../element/inline-style";
 import { removeAllListeners } from "../element/events";
 import { isNode } from "../shared/type-guards";
-import { cleanupReactiveElement, cleanupReactiveTextNode } from "../update/registry";
+import { cleanupReactiveElement, cleanupReactiveTextNode, reactiveElementsByNode, type AttributeResolverRecord } from "../update/registry";
+import { createAttributeRecord, updateAttributeRecord } from "../update/reactive-attributes";
 import { toText } from "../update/reactive-text";
 
 export const LEAF_TEXT = 0;
 export const LEAF_CLASSNAME = 1;
+/** A reactive attribute: the `fn` slot holds its AttributeResolverRecord, `last` is unused. */
+export const LEAF_ATTR = 2;
 
 /** Array slots per leaf in RowLeaves: kind, node, resolver, last value. */
 export const LEAF_STRIDE = 4;
@@ -68,6 +76,8 @@ export const ATTR_STATIC = 0;
 export const ATTR_EVENT = 1;
 export const ATTR_REACTIVE_CLASSNAME = 2;
 export const ATTR_NULL = 3;
+export const ATTR_REACTIVE = 4;
+export const ATTR_STYLE = 5;
 
 export interface AttrSpec {
   key: string;
@@ -123,6 +133,13 @@ export interface TemplateNode {
   lastNode: number;
   /** Slots a row's RowLeaves array needs (LEAF_STRIDE per dynamic leaf, subtree included). */
   leafCount: number;
+  /**
+   * A reactive attribute sits in this subtree. A clone of the first row would
+   * carry that row's resolved value into every row whose resolver returns
+   * null (which writes nothing), so the skeleton is built from the static
+   * slots instead — see buildStaticRow().
+   */
+  pristine: boolean;
   /**
    * Handlers that went through addEventListener (on() modifiers, or an `on*`
    * attribute the element has no IDL property for) and are tracked per
@@ -248,13 +265,19 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
           specs.push({ key, kind: ATTR_NULL, prop: false, cloned: false, value: undefined });
           continue;
         }
-        if (key === "style") return null;
         // The same key set by two attribute objects (className merging, or a
         // plain "last one wins" attribute): patching a clone slot by slot
         // can't replay that — a later slot whose value equals its first-row
         // value is skipped, leaving an earlier slot's row value in place.
         if (setsAttribute(slots, key)) return null;
         const vt = typeof v;
+        if (key === "style") {
+          // A style object is assigned to each clone. A reactive (function)
+          // style keeps the normal path.
+          if (vt !== "object") return null;
+          specs.push({ key, kind: ATTR_STYLE, prop: false, cloned: false, value: undefined });
+          continue;
+        }
         if (vt === "function") {
           const eventProperty = eventAttributeToProperty(key);
           if (eventProperty) {
@@ -269,24 +292,27 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
           // an event only when the element has that property — the same test
           // the normal build makes. There is no element yet: prepareSkeleton()
           // checks, and rejects the template when it does not (a custom
-          // attribute such as `once`). onMount/onDestroy are camel-cased and
-          // never get here: they bail below.
-          const third = key.charCodeAt(2);
-          if (
-            key.charCodeAt(0) === 111 /* o */
-            && key.charCodeAt(1) === 110 /* n */
-            && !(third >= 65 /* A */ && third <= 90 /* Z */)
-          ) {
+          // attribute such as `once`).
+          if (key.charCodeAt(0) === 111 /* o */ && key.charCodeAt(1) === 110 /* n */) {
+            // Camel-cased and not an event: onMount/onDestroy.
+            const third = key.charCodeAt(2);
+            if (third >= 65 /* A */ && third <= 90 /* Z */) return null;
             specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, value: key });
             continue;
           }
-          // Reactive non-className attributes need skeleton scrubbing per
-          // key to stay correct — not worth it; normal path handles them.
+          // Any other zero-arity function is a reactive attribute. A
+          // <select>'s value keeps the normal path, which applies it again
+          // once the options are in place.
+          if ((v as () => unknown).length === 0 && !(key === "value" && tag === "select")) {
+            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, value: undefined });
+            continue;
+          }
           return null;
         }
         if (vt === "object") return null;
         specs.push({ key, kind: ATTR_STATIC, prop: false, cloned: false, value: v });
       }
+      if (tag === "input" && !keepsValueLast(specs)) return null;
       slots.push(slot(SLOT_ATTRS, specs));
       continue;
     }
@@ -297,6 +323,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
 
   let events = false;
   let subtreeEvents = false;
+  let pristine = false;
   let leafCount = 0;
   let lastNode = -1;
   for (let i = 0; i < slots.length; i++) {
@@ -306,16 +333,71 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     else if (s.kind === SLOT_REACTIVE_TEXT) leafCount += LEAF_STRIDE;
     else if (s.kind === SLOT_CHILD) {
       subtreeEvents ||= s.child!.subtreeEvents;
+      pristine ||= s.child!.pristine;
       leafCount += s.child!.leafCount;
     } else if (s.kind === SLOT_ATTRS) {
       for (let k = 0; k < s.keys!.length; k++) {
         if (s.keys![k].kind === ATTR_EVENT) events = true;
         else if (s.keys![k].kind === ATTR_REACTIVE_CLASSNAME) leafCount += LEAF_STRIDE;
+        else if (s.keys![k].kind === ATTR_REACTIVE) {
+          leafCount += LEAF_STRIDE;
+          pristine = true;
+        }
       }
     }
   }
   // `tracked` starts conservative; prepareSkeleton() narrows it.
-  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount };
+  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, lastNode, leafCount, pristine };
+}
+
+/**
+ * An <input> sanitizes its value against type/min/max/step as they stand when
+ * it is written, so the normal build applies `value` after its object's other
+ * keys. A clone applies in key order: that only matches while nothing after
+ * `value` is applied per row — a reactive attribute, or anything at all once
+ * the value itself is reactive.
+ */
+function keepsValueLast(specs: readonly AttrSpec[]) {
+  let value: AttrSpec | undefined;
+  for (let k = 0; k < specs.length; k++) {
+    const spec = specs[k];
+    if (spec.key === "value") value = spec;
+    else if (value && (spec.kind === ATTR_REACTIVE || (value.kind === ATTR_REACTIVE && spec.kind === ATTR_STATIC))) return false;
+  }
+  return true;
+}
+
+/**
+ * Builds the first row again from its static slots only — no reactive value,
+ * no handler — for templates flagged `pristine`. The caller clones it into
+ * the skeleton exactly as it would the first row.
+ */
+export function buildStaticRow(tmpl: TemplateNode, mods: readonly unknown[]): Element {
+  const el = document.createElement(tmpl.tag);
+  const slots = tmpl.slots;
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    switch (slot.kind) {
+      case SLOT_ATTRS: {
+        const attrs = mods[i] as Record<string, unknown>;
+        const statics: Record<string, unknown> = {};
+        for (const spec of slot.keys!) if (spec.kind === ATTR_STATIC) statics[spec.key] = attrs[spec.key];
+        applyAttributes(el as unknown as ExpandedElement, statics);
+        break;
+      }
+      case SLOT_TEXT:
+        el.appendChild(document.createTextNode(String(mods[i])));
+        break;
+      case SLOT_REACTIVE_TEXT:
+        el.appendChild(document.createTextNode(""));
+        break;
+      case SLOT_CHILD:
+        el.appendChild(buildStaticRow(slot.child!, getFactoryMods(mods[i])!));
+        break;
+      // SLOT_NULL / SLOT_EVENT: no node produced
+    }
+  }
+  return el;
 }
 
 /**
@@ -394,6 +476,9 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
             // The reactive resolver is this element's only class source, and
             // clones only write className when it resolves non-empty.
             skeleton.removeAttribute("class");
+          } else if (spec.kind === ATTR_STYLE) {
+            // Each row assigns its own style object onto a clean element.
+            skeleton.removeAttribute("style");
           }
         }
         break;
@@ -486,6 +571,20 @@ export function instantiateTemplate(
               putLeaf(leaves, LEAF_CLASSNAME, el, fn, s);
               break;
             }
+            case ATTR_REACTIVE: {
+              if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
+              // Same record and same apply as the normal build, owned by the
+              // row instead of the global registry.
+              const record = createAttributeRecord(spec.key, v as () => unknown, setAttributeValue);
+              updateAttributeRecord(el, record);
+              putLeaf(leaves, LEAF_ATTR, el, record, "");
+              break;
+            }
+            case ATTR_STYLE: {
+              if (v == null || typeof v !== "object") return false;
+              assignInlineStyles(el as unknown as ExpandedElement, v as CSSStyleObject);
+              break;
+            }
             case ATTR_NULL: {
               // The key must be there and nullish: a row whose object has a
               // different key in its place also reads as undefined here, and
@@ -570,6 +669,8 @@ export function adoptTemplateLeaves(
   const slots = tmpl.slots;
   if (mods.length !== slots.length) return false;
   let child: Node | null = el.firstChild;
+  // Read before the first cleanupReactiveElement() below drops it.
+  const registered = reactiveElementsByNode.get(el)?.attributeResolvers;
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
@@ -591,6 +692,13 @@ export function adoptTemplateLeaves(
             if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
             cleanupReactiveElement(el);
             putLeaf(leaves, LEAF_CLASSNAME, el, v, (el as HTMLElement).className);
+          } else if (spec.kind === ATTR_REACTIVE) {
+            // Take over the record the normal build registered: it already
+            // holds the value it applied.
+            const record = registered?.find((r) => r.key === key);
+            if (!record) return false;
+            cleanupReactiveElement(el);
+            putLeaf(leaves, LEAF_ATTR, el, record, "");
           }
         }
         if (k !== specs.length) return false;
@@ -642,6 +750,10 @@ export function adoptTemplateLeaves(
  */
 export function flushRowLeaves(leaves: RowLeaves) {
   for (let i = 0; i < leaves.length; i += LEAF_STRIDE) {
+    if (leaves[i] === LEAF_ATTR) {
+      updateAttributeRecord(leaves[i + 1] as Element, leaves[i + 2] as AttributeResolverRecord);
+      continue;
+    }
     let v: unknown;
     try {
       v = (leaves[i + 2] as () => unknown)();

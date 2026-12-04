@@ -7,7 +7,13 @@ import { isSerializing } from "../shared/serializing";
 
 const UNSET_LAST_VALUE = {};
 
-function updateRecord(element: Element, record: AttributeResolverRecord) {
+/** A record that has applied nothing yet. Registered by nobody: the caller owns it. */
+export function createAttributeRecord(key: string, resolver: AttributeResolver, apply: AttributeApplier): AttributeResolverRecord {
+  return { key, resolver, apply, lastValue: UNSET_LAST_VALUE };
+}
+
+/** Re-evaluates one record and applies its value when it changed. */
+export function updateAttributeRecord(element: Element, record: AttributeResolverRecord) {
   let nextValue: unknown;
   try {
     nextValue = record.resolver();
@@ -42,14 +48,14 @@ export function registerAttributeResolver<TTagName extends ElementTagName>(
   apply: AttributeApplier,
 ) {
   const el = element as unknown as Element;
-  const record: AttributeResolverRecord = { key, resolver, apply, lastValue: UNSET_LAST_VALUE };
+  const record = createAttributeRecord(key, resolver, apply);
   if (isBrowser && !isSerializing()) {
     const resolvers = registerReactiveElement(el).attributeResolvers;
     let i = 0;
     while (i < resolvers.length && resolvers[i].key !== key) i++;
     resolvers[i] = record;
   }
-  updateRecord(el, record);
+  updateAttributeRecord(el, record);
 }
 
 /**
@@ -76,6 +82,6 @@ function notifyElementSet(set: Set<WeakRef<Element>>) {
     }
 
     const resolvers = entry.attributeResolvers;
-    for (let i = 0; i < resolvers.length; i++) updateRecord(el, resolvers[i]);
+    for (let i = 0; i < resolvers.length; i++) updateAttributeRecord(el, resolvers[i]);
   }
 }

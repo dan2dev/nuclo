@@ -197,14 +197,14 @@ describe("list row-template cloning", () => {
     }
   });
 
-  it("falls back to normal builds for unsupported shapes (style objects)", () => {
+  it("falls back to normal builds for unsupported shapes (reactive style)", () => {
     const rows: Row[] = [
       { id: 0, label: "a" },
       { id: 1, label: "b" },
     ];
     const runtime = createListRuntime(
       () => rows,
-      (row: Row) => div({ style: { color: "red" } }, row.label),
+      (row: Row) => div({ style: () => ({ color: "red" }) }, row.label),
       container as never,
       0,
     );
