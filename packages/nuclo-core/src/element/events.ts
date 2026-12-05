@@ -126,7 +126,7 @@ export function on<
   E extends Event = Event,
   TTagName extends ElementTagName = ElementTagName
 >(
-  type: K,
+  type: K extends "mount" | "destroy" ? never : K,
   listener: TypedEventListener<HTMLElementTagNameMap[TTagName], E>,
   options?: EventListenerOptions
 ): NodeModFn<TTagName>;

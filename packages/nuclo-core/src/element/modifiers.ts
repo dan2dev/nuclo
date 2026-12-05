@@ -5,12 +5,14 @@
  */
 import { applyAttributes } from "./attributes";
 import { createReactiveTextNode, toText } from "../update/reactive-text";
-import { cleanupReactiveTextNode, registerReactiveTextNode } from "../update/registry";
+import { freezeReactiveTextNode, registerReactiveTextNode } from "../update/registry";
 import { logError } from "../shared/errors";
 import { isFunction, isNode, isObject, isPrimitive, isZeroArityFunction } from "../shared/type-guards";
 import { isHydrating, isForceHydrating, isSerializing, claimBareText, claimChild, peekChild, setCursor, skipWhitespaceText } from "../hydration";
 import { isBrowser } from "../shared/environment";
 import { createMarker } from "../shared/dom";
+import { FACTORY_TAG, isEventModifier, isSvgFactory } from "./factory-meta";
+import { settleClass } from "./class-name";
 
 export type NodeModifier<TTagName extends ElementTagName = ElementTagName> =
 	| NodeMod<TTagName>
@@ -35,11 +37,18 @@ export function isClassNameOnlyObject(v: unknown): v is ClassNameOnlyObject {
 	);
 }
 
+/** `text-N` after optional leading whitespace (nuclo writes ` text-N `), without trimStart()'s copy. */
+function isTextMarker(text: string) {
+	let i = 0;
+	while (text.charCodeAt(i) <= 32) i++;
+	return text.startsWith('text-', i);
+}
+
 function nextChildIsTextComment(parent: Node) {
 	skipWhitespaceText(parent);
 	const child = peekChild(parent);
-	return !!child && child.nodeType === 8 &&
-		(child as Comment).textContent?.trimStart().startsWith('text-') === true;
+	// textContent, not data: the SSR polyfill's `data` goes stale.
+	return !!child && child.nodeType === 8 && isTextMarker(child.textContent ?? '');
 }
 
 /**
@@ -75,8 +84,11 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 	if (modifier == null) return null;
 
 	if (isFunction(modifier)) {
+		// Tag factories are most function children. Their tag is one symbol read;
+		// `length` on a function is slow in JavaScriptCore, so it is asked second.
+		const factory = (modifier as { [FACTORY_TAG]?: string })[FACTORY_TAG] !== undefined;
 		// Handle zero-argument functions (reactive text or reactive className)
-		if (isZeroArityFunction(modifier)) {
+		if (!factory && isZeroArityFunction(modifier)) {
 			try {
 				const v = modifier();
 
@@ -125,6 +137,13 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 			}
 		}
 
+		// A custom modifier may read or write the class itself: on a claimed
+		// element it must find what a fresh build would, not the previous build's
+		// class still marked stale. Factories and on() never touch the parent's.
+		if (!factory && isHydrating() && !isSvgFactory(modifier) && !isEventModifier(modifier)) {
+			settleClass(parent as unknown as Element);
+		}
+
 		// Handle NodeModFn functions
 		const produced = (modifier as NodeModFn<TTagName>)(parent, index);
 		if (produced == null) return null;
@@ -144,13 +163,13 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 			const expected = String(candidate);
 			// forceUpdate(): claim and patch the bare client-rendered text node.
 			// The node may have been reactive in the previous build (the tree
-			// shifted) — unregister it, or the next update() would overwrite
-			// this static text with the stale resolver's value.
+			// shifted) — pin it, or the next update() would overwrite this
+			// static text with the stale resolver's value.
 			const force = isForceHydrating();
 			if (force) {
 				const claimed = claimBareText(parentNode);
 				if (claimed) {
-					cleanupReactiveTextNode(claimed);
+					freezeReactiveTextNode(claimed, expected);
 					if (claimed.textContent !== expected) claimed.textContent = expected;
 					return null;
 				}
@@ -158,7 +177,7 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 			if (nextChildIsTextComment(parentNode)) {
 				claimChild(parentNode); // skip <!-- text-N --> comment
 				const claimed = claimTextAfterMarker(parentNode, expected);
-				if (force) cleanupReactiveTextNode(claimed);
+				if (force) freezeReactiveTextNode(claimed, expected);
 				return null;
 			}
 		}

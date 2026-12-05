@@ -1,4 +1,4 @@
-import { NucloNode } from './Node';
+import { NucloNode, setOwnNodeName } from './Node';
 
 /**
  * Lightweight style object for SSR — prototype methods instead of Object.defineProperty per element.
@@ -66,9 +66,11 @@ export class NucloElement extends NucloNode {
   tagName: string;
   children: unknown[];
   className = '';
-  textContent = '';
-  parentNode: unknown = null;
   id = '';
+
+  get nodeName() { return this.tagName.toUpperCase(); }
+  set nodeName(value: string) { setOwnNodeName(this, value); }
+
   namespaceURI?: string;
 
   // style/classList are allocated lazily: the vast majority of SSR elements
@@ -119,7 +121,6 @@ export class NucloElement extends NucloNode {
     super();
     this.tagName = tagName.toLowerCase();
     this.nodeType = 1; // ELEMENT_NODE
-    this.nodeName = tagName.toUpperCase();
     this.children = [];
   }
 
@@ -132,7 +133,7 @@ export class NucloElement extends NucloNode {
     // Spec behaviour: appending a DocumentFragment moves its children into this
     // node and leaves the fragment empty. The list runtime relies on this to
     // batch row insertions.
-    if ((child as any)?.nodeType === 11) {
+    if (child?.nodeType === 11) {
       // Detach the fragment's backing array before iterating (instead of
       // slicing it) — the fragment is emptied either way, and reassigning
       // first means the loop never has to allocate a copy just to guard
@@ -180,7 +181,7 @@ export class NucloElement extends NucloNode {
     }
     // Spec behaviour: inserting a DocumentFragment moves its children (in order)
     // before the reference node and empties the fragment.
-    if ((newNode as any)?.nodeType === 11) {
+    if (newNode?.nodeType === 11) {
       const kids = (newNode as any).childNodes as Node[];
       (newNode as any).childNodes = [];
       if ((newNode as any).children) (newNode as any).children = [];

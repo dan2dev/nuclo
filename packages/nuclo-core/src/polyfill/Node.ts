@@ -18,11 +18,23 @@ export function siblingOf(node: object, offset: 1 | -1): Node | null {
 }
 
 /**
+ * `nodeName` is a prototype accessor derived from the node's kind, so no node
+ * pays for a per-instance field. Assigning it still works: the write lands on
+ * an own data property that shadows the accessor.
+ */
+export function setOwnNodeName(node: object, value: string) {
+  Object.defineProperty(node, 'nodeName', { value, writable: true, enumerable: true, configurable: true });
+}
+
+/**
  * Base Node class for instanceof checks in Node.js polyfill
  */
 export class NucloNode {
   nodeType = 1; // ELEMENT_NODE
-  nodeName = '';
+
+  get nodeName() { return ''; }
+  set nodeName(value: string) { setOwnNodeName(this, value); }
+
   nodeValue: string | null = null;
   parentNode: unknown = null;
   textContent = '';
@@ -45,10 +57,12 @@ export class NucloComment extends NucloNode {
   data: string;
   marker: boolean;
 
+  get nodeName() { return '#comment'; }
+  set nodeName(value: string) { setOwnNodeName(this, value); }
+
   constructor(data: string, marker: boolean) {
     super();
     this.nodeType = 8; // COMMENT_NODE
-    this.nodeName = '#comment';
     this.data = data;
     this.textContent = data;
     this.nodeValue = data;

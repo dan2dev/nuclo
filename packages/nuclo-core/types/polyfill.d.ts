@@ -69,6 +69,7 @@ export class NucloElement extends NucloNode {
 export class NucloDocument {
 	head: ExpandedElement;
 	body: ExpandedElement;
+	createElement<TTagName extends ElementTagName>(tagName: TTagName, options?: unknown): ExpandedElement<TTagName>;
 	createElement(tagName: string, options?: unknown): ExpandedElement;
 	createElementNS(namespace: string, tagName: string, options?: unknown): ExpandedElement;
 	createTextNode(data: string): Text;

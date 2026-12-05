@@ -47,7 +47,7 @@ export { updateWhenRuntimes } from "./runtime";
  */
 export function when<TTagName extends ElementTagName = ElementTagName>(
   condition: WhenCondition,
-  ...content: WhenContent<TTagName>[]
+  ...content: NoInfer<WhenContent<TTagName>>[]
 ): WhenBuilder<TTagName> {
   const builder = new WhenBuilderImpl<TTagName>([{ condition, content }], []);
   return createWhenBuilderFunction(builder);

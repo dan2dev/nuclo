@@ -5,14 +5,20 @@ declare global {
     NodeModLike<TTagName>;
 
   export interface WhenBuilder<TTagName extends ElementTagName = ElementTagName>
-    extends MarkerModifier, AnyParentNodeModifier {
-    when(condition: WhenCondition, ...content: WhenContent<TTagName>[]): WhenBuilder<TTagName>;
-    else(...content: WhenContent<TTagName>[]): WhenBuilder<TTagName>;
+    extends AnyParentNodeModifier {
+    (parent: ExpandedElement<TTagName>, index: number): Comment;
+    when<TNext extends ElementTagName = TTagName>(
+      condition: WhenCondition,
+      ...content: NoInfer<WhenContent<TNext>>[]
+    ): WhenBuilder<TNext>;
+    else<TNext extends ElementTagName = TTagName>(
+      ...content: NoInfer<WhenContent<TNext>>[]
+    ): WhenBuilder<TNext>;
   }
 
   export function when<TTagName extends ElementTagName = ElementTagName>(
     condition: WhenCondition,
-    ...content: WhenContent<TTagName>[]
+    ...content: NoInfer<WhenContent<TTagName>>[]
   ): WhenBuilder<TTagName>;
 }
 

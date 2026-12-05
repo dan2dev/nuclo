@@ -4,11 +4,13 @@
  */
 import { applyNodeModifier, type NodeModifier } from "./modifiers";
 import { forgetSelectValue, retrySelectValue } from "./attributes";
-import { SVG_NAMESPACE } from "../shared/dom";
+import { SVG_NAMESPACE, createMarker } from "../shared/dom";
+import { isBrowser } from "../shared/environment";
+import { isSerializing } from "../shared/serializing";
 import { claimElement, claimChild, cleanupUnclaimedChildren, isHydrating, isForceHydrating, peekChild, setCursor } from "../hydration";
 import { removeAllListeners } from "./events";
-import { resetClassNameTracking } from "./class-name";
-import { cleanupReactiveElement } from "../update/registry";
+import { resetClassNameTracking, markClassStale, settleClass, classWritten } from "./class-name";
+import { resetReactiveElement } from "../update/registry";
 import { markSvgFactory, setFactoryMeta } from "./factory-meta";
 
 /**
@@ -35,6 +37,17 @@ export function applyModifiers<TTagName extends ElementTagName>(
     const mod = modifiers[i];
     // Fast null/undefined skip
     if (mod == null) continue;
+
+    // Static text on a fresh build, the most common child: appended
+    // here, skipping the modifier dispatch and the DocumentFragment that would
+    // carry its SSR marker. Same marker rule as wrapTextNode().
+    const type = typeof mod;
+    if ((type === "string" || type === "number") && !hydrating) {
+      if (!isBrowser || isSerializing()) parentNode.appendChild(createMarker(` text-${localIndex} `));
+      parentNode.appendChild(document.createTextNode(type === "string" ? mod as unknown as string : String(mod)));
+      localIndex += 1;
+      continue;
+    }
 
     const produced = applyNodeModifier(element, mod, localIndex);
     if (!produced) continue;
@@ -70,19 +83,23 @@ export function applyModifiers<TTagName extends ElementTagName>(
  * Every claim (hydrate() and forceUpdate()) rebuilds class state from scratch:
  * the existing class attribute is the output of className modifiers, and left
  * in place initReactiveClassName would capture it as static classes that a
- * dynamic className then adds to instead of replacing.
+ * dynamic className then adds to instead of replacing. It is marked stale
+ * rather than removed (see class-name.ts); the factory settles it.
  *
- * forceUpdate() also detaches on() and event-attribute listeners (the re-applied modifiers
- * re-attach), drops reactive attribute resolvers (re-registered) and rebuilds
- * inline style. Attributes the new tree no longer sets keep their old values —
- * nuclo keeps no per-element attribute manifest to diff against.
+ * Every claim also detaches on() and event-attribute listeners (the
+ * re-applied modifiers re-attach): hydrate() may run again over a tree that
+ * is already live, and would stack a listener per pass.
+ *
+ * forceUpdate() also drops reactive attribute resolvers (re-registered) and
+ * rebuilds inline style. Attributes the new tree no longer sets keep their old
+ * values — nuclo keeps no per-element attribute manifest to diff against.
  */
 function resetReusedElement(el: Element, force: boolean) {
   resetClassNameTracking(el);
-  el.removeAttribute("class");
-  if (!force) return;
+  markClassStale(el);
   removeAllListeners(el as HTMLElement);
-  cleanupReactiveElement(el);
+  if (!force) return;
+  resetReactiveElement(el);
   el.removeAttribute("style");
 }
 
@@ -100,9 +117,19 @@ export function createElementFactory(tagName: string, modifiers: ReadonlyArray<u
       if (tagName === "select") forgetSelectValue(claimed);
     }
     const el = claimed ?? (svg ? document.createElementNS(SVG_NAMESPACE, tagName) : document.createElement(tagName));
-    const lastOriginalChild = claimed ? el.lastChild : null;
-    applyModifiers(el as unknown as ExpandedElement, modifiers as ReadonlyArray<NodeModifier>, index);
-    if (claimed) cleanupUnclaimedChildren(el, lastOriginalChild);
+    if (claimed) {
+      const lastOriginalChild = el.lastChild;
+      try {
+        applyModifiers(el as unknown as ExpandedElement, modifiers as ReadonlyArray<NodeModifier>, index);
+        settleClass(el);
+      } finally {
+        // A build that threw: the element must not stay marked.
+        classWritten(el);
+      }
+      cleanupUnclaimedChildren(el, lastOriginalChild);
+    } else {
+      applyModifiers(el as unknown as ExpandedElement, modifiers as ReadonlyArray<NodeModifier>, index);
+    }
     // A select's value can only be applied once its options are in place.
     if (tagName === "select") retrySelectValue(el);
     return el;

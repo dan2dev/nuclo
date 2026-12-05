@@ -347,7 +347,9 @@ export type VariantDefinitions<T extends ThemeConfig = ThemeConfig> =
  * every other group is selected by its declared value names.
  */
 type VariantValue<Keys extends PropertyKey> =
-	[Extract<Keys, string>] extends ["true" | "false"] ? boolean : Extract<Keys, string>;
+	[Keys] extends ["true" | "false"]
+		? boolean
+		: Keys extends number ? Keys | `${Keys}` : Extract<Keys, string>;
 
 /** Strongly-typed selection of variant values for a given variant definition. */
 export type VariantProps<V extends VariantDefinitions> = {

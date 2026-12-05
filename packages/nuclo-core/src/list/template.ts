@@ -586,8 +586,8 @@ export function buildStaticRow(tmpl: TemplateNode, mods: readonly unknown[]): El
     const slot = slots[i];
     switch (slot.kind) {
       case SLOT_ATTRS: {
-        const attrs = mods[i] as Record<string, unknown>;
-        const statics: Record<string, unknown> = {};
+        const attrs = mods[i] as ExpandedElementAttributes;
+        const statics: ExpandedElementAttributes = {};
         for (const spec of slot.keys!) if (isStaticKind(spec.kind)) statics[spec.key] = attrs[spec.key];
         applyAttributes(el as unknown as ExpandedElement, statics);
         break;

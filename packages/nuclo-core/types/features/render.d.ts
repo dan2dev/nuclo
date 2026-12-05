@@ -23,6 +23,11 @@ declare global {
     parent?: Element,
     index?: number,
   ): Comment;
+  function render<TTagName extends SVGTagName>(
+    nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+    parent?: Element,
+    index?: number,
+  ): SVGElementTagNameMap[TTagName];
   function render<TTagName extends ElementTagName = ElementTagName>(
     nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
     parent?: Element,
@@ -50,6 +55,10 @@ declare global {
     nodeModFn: MarkerModifier | (() => MarkerModifier),
     parent?: Element,
   ): Comment;
+  function hydrate<TTagName extends SVGTagName>(
+    nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+    parent?: Element,
+  ): SVGElementTagNameMap[TTagName];
   function hydrate<TTagName extends ElementTagName = ElementTagName>(
     nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
     parent?: Element,
@@ -78,6 +87,10 @@ declare global {
     nodeModFn: MarkerModifier | (() => MarkerModifier),
     parent?: Element,
   ): Comment;
+  function forceUpdate<TTagName extends SVGTagName>(
+    nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+    parent?: Element,
+  ): SVGElementTagNameMap[TTagName];
   function forceUpdate<TTagName extends ElementTagName = ElementTagName>(
     nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
     parent?: Element,

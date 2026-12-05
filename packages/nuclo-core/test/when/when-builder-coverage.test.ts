@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { when } from "../../src/when";
 import { updateWhenRuntimes } from "../../src/when/runtime";
 import { update } from "../../src/update/update";
+import { runSerializing } from "../../src/shared/serializing";
 
 describe("when builder chaining", () => {
   let container: HTMLElement;
@@ -100,7 +101,11 @@ describe("when builder chaining", () => {
   });
 
   it("passes the modifier index through to the start marker", () => {
+    // A client render names the block only: the branch is encoded for
+    // hydration, which never reads a client-built marker.
     const marker = when(() => true, "x")(container as ExpandedElement<"div">, 5) as Comment;
-    expect(marker.textContent).toBe("when-start-5-b0");
+    expect(marker.textContent).toBe("when-start-5");
+    const serialized = runSerializing(() => when(() => true, "x")(container as ExpandedElement<"div">, 5) as Comment);
+    expect(serialized.textContent).toBe("when-start-5-b0");
   });
 });

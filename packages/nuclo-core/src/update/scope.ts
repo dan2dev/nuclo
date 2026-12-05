@@ -56,7 +56,7 @@ const EMPTY: Set<WeakRef<Node>> = new Set();
 /** Registers a member: in its kind's global set now, indexed by the next update(). */
 export function track(kind: number, ref: WeakRef<Node>) {
   all[kind].add(ref);
-  pending[kind].push(ref);
+  if (pending[kind].push(ref) >= compactAt[kind]) compactPending(kind);
 }
 
 /** The members of `kind` under `root` (empty if none were indexed). */
@@ -186,6 +186,27 @@ const MIN_SWEEP = 64;
 function sweepCollected(set: Set<WeakRef<object>>) {
   for (const ref of set) if (ref.deref() === undefined) set.delete(ref);
   sweepAt.set(set, Math.max(MIN_SWEEP, set.size * 2));
+}
+
+/** Queue length at which track() compacts pending[kind]; doubles with what survives. */
+const compactAt = [MIN_SWEEP, MIN_SWEEP, MIN_SWEEP, MIN_SWEEP];
+
+/**
+ * Only update() drains `pending` and sweeps the global sets. An app driven by
+ * render()/forceUpdate() alone never calls it, and would keep a dead WeakRef
+ * in both for every node it ever registered — so registration drops the
+ * collected ones itself, at amortized O(1) per track().
+ */
+function compactPending(kind: number) {
+  const queue = pending[kind];
+  let kept = 0;
+  for (let i = 0; i < queue.length; i++) {
+    if (queue[i].deref() !== undefined) queue[kept++] = queue[i];
+  }
+  queue.length = kept;
+  compactAt[kind] = Math.max(MIN_SWEEP, kept * 2);
+  const set = all[kind];
+  if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepCollected(set);
 }
 
 function addScopeRoot(id: ScopeId, el: Element) {

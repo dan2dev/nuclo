@@ -613,12 +613,16 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 			}
 
 			let merged: Record<string, unknown> = {};
+			// A value its group does not declare (a typo, or free-form app data)
+			// styles nothing; cached, every distinct one would stay for good.
+			let declared = true;
 			if (baseStyle) merged = mergeStyle(merged, baseStyle);
 			for (const group of groupNames) {
 				const value = selection[group];
 				if (value !== undefined) {
 					const style = groups[group][value];
 					if (style) merged = mergeStyle(merged, style as Record<string, unknown>);
+					if (!Object.hasOwn(groups[group], value)) declared = false;
 				}
 			}
 			for (const compound of compounds) {
@@ -633,7 +637,7 @@ export function createCss<const T extends ThemeConfig>(theme: T = {} as T): CssI
 			}
 
 			const result = css(merged as Style<T>);
-			cache.set(key, result);
+			if (declared) cache.set(key, result);
 			return result;
 		};
 	}

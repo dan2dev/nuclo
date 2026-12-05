@@ -30,8 +30,8 @@ export interface WhenRuntime<TTagName extends ElementTagName = ElementTagName> {
 /**
  * Registry of active when runtimes.
  *
- * The iteration set only holds WeakRefs; the runtime itself lives in a
- * WeakMap keyed by its start marker. This keeps the global registry free of
+ * The iteration set only holds WeakRefs; the runtime itself lives on its
+ * start marker, under a symbol. This keeps the global registry free of
  * strong references to the runtime (which holds the host element, branch
  * content, and markers), so removing the surrounding DOM subtree makes the
  * runtime collectible — even if update() is never called again. The
@@ -39,7 +39,14 @@ export interface WhenRuntime<TTagName extends ElementTagName = ElementTagName> {
  * updateWhenRuntimes() also prunes as it iterates.
  */
 const activeWhenRuntimes = all[WHEN_KIND] as Set<WeakRef<Comment>>;
-const whenRuntimeByMarker = new WeakMap<Comment, WhenRuntime<ElementTagName>>();
+// Stored on the marker itself (see update/registry.ts entryStore()).
+const RUNTIME = Symbol("nuclo.when.runtime");
+type Marked = Comment & { [RUNTIME]?: WhenRuntime<ElementTagName> };
+const whenRuntimeByMarker = {
+  get(marker: Marked) { return marker[RUNTIME]; },
+  set(marker: Marked, runtime: WhenRuntime<ElementTagName>) { marker[RUNTIME] = runtime; },
+  delete(marker: Marked) { marker[RUNTIME] = undefined; },
+};
 const whenMarkerFinalizer = typeof FinalizationRegistry !== "undefined"
   ? new FinalizationRegistry<WeakRef<Comment>>((ref) => { activeWhenRuntimes.delete(ref); })
   : null;
@@ -98,7 +105,7 @@ export function registerWhenRuntime<TTagName extends ElementTagName>(
   const existing = whenRuntimeByMarker.get(runtime.startMarker);
   whenRuntimeByMarker.set(runtime.startMarker, runtime as WhenRuntime<ElementTagName>);
   // Re-registration for the same markers (forceUpdate() reclaim): the new
-  // runtime replaced the old in the WeakMap; the iteration set and finalizer
+  // runtime replaced the old on the marker; the iteration set and finalizer
   // already track this marker, so adding again would only grow the set.
   if (existing) return;
   const ref = new WeakRef(runtime.startMarker);
@@ -193,7 +200,8 @@ function renderContentItem<TTagName extends ElementTagName>(
   // the caller inserts whatever node comes back. Keeping them off the scoped
   // path matters — it adds and deletes an own `appendChild` on the host, which
   // drops the element out of the engine's fast property mode for good.
-  if (!isFunction(item) || isZeroArityFunction(item) || getFactoryMods(item) !== undefined) {
+  // Factory check first: `length` on a function is slow in JavaScriptCore.
+  if (!isFunction(item) || getFactoryMods(item) !== undefined || isZeroArityFunction(item)) {
     return applyNodeModifier(host, item, index);
   }
 

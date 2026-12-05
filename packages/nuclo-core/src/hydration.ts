@@ -206,9 +206,11 @@ export function claimElement(parent: Node, tagName: string): Element | null {
   skipWhitespaceText(parent);
   const candidate = peekChild(parent);
   if (candidate && candidate.nodeType === 1) {
-    // HTML elements report "DIV"; SVG elements keep their case — exact match
-    // first, so camelCase SVG tags (linearGradient, clipPath) are claimable.
-    const name = (candidate as Element).tagName;
+    // localName is lowercase for HTML and keeps its case for SVG, so the exact
+    // match claims both (camelCase linearGradient, clipPath included) without
+    // lowercasing "DIV" on every claim. A DOM without localName falls back to
+    // tagName, which only then needs the case-insensitive retry.
+    const name = (candidate as Element).localName ?? (candidate as Element).tagName;
     if (name === tagName || name.toLowerCase() === tagName) return claimChild(parent) as Element;
   }
   return null;

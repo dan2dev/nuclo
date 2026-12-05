@@ -5,11 +5,44 @@ const reactiveClassNameFlags = new WeakSet<Element>();
 // SVG's `className` is a read-only SVGAnimatedString, so non-HTML elements go
 // through the `class` attribute. The SSR polyfill's elements are all
 // HTMLElement and keep the plain `.className` string the serializer reads.
-function getClass(el: Element) {
+function readClass(el: Element) {
 	return el instanceof HTMLElement ? el.className : el.getAttribute('class') || '';
 }
 
-function setClass(el: Element, value: string) {
+// A claimed element's class attribute is its previous build's output. Removing
+// it up front and writing it back costs two attribute mutations (and a style
+// invalidation) per element for a class that almost never changed, so it is
+// marked stale instead: it reads as empty until this build writes it, and is
+// removed only if the build never does.
+const STALE = Symbol("nuclo.class.stale");
+type Claimed = Element & { [STALE]?: boolean };
+
+export function markClassStale(el: Claimed) {
+	el[STALE] = true;
+}
+
+/** The class is being written past setClass(): whatever lands is current. */
+export function classWritten(el: Claimed) {
+	if (el[STALE] === true) el[STALE] = undefined;
+}
+
+/** Drops a stale class nothing re-applied (end of a claimed element's build). */
+export function settleClass(el: Claimed) {
+	if (el[STALE] !== true) return;
+	el[STALE] = undefined;
+	el.removeAttribute('class');
+}
+
+function getClass(el: Claimed) {
+	return el[STALE] === true ? '' : readClass(el);
+}
+
+function setClass(el: Claimed, value: string) {
+	if (el[STALE] === true) {
+		el[STALE] = undefined;
+		// Same class as the previous build: no write, no style invalidation.
+		if (readClass(el) === value) return;
+	}
 	if (el instanceof HTMLElement) el.className = value;
 	else el.setAttribute('class', value);
 }

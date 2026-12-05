@@ -22,7 +22,7 @@ class SSRDocumentFragment {
 
   appendChild<T extends Node>(child: T): T {
     this.childNodes.push(child);
-    if ((child as any).nodeType === 1) {
+    if (child.nodeType === 1) {
       this.children.push(child as unknown as Element);
     }
     (child as any).parentNode = this;
@@ -34,21 +34,22 @@ class SSRDocumentFragment {
     const index = this.childNodes.indexOf(refNode);
     if (index !== -1) {
       this.childNodes.splice(index, 0, newNode);
-      if ((newNode as any).nodeType === 1) {
-        const elementIndex = this.children.indexOf(refNode as Element);
-        if (elementIndex !== -1) {
-          this.children.splice(elementIndex, 0, newNode as unknown as Element);
-        }
+      if (newNode.nodeType === 1) {
+        // The reference may be a text or comment node, which `children` does
+        // not hold: the element goes after the elements that precede it.
+        let elementIndex = 0;
+        for (let i = 0; i < index; i++) if (this.childNodes[i].nodeType === 1) elementIndex++;
+        this.children.splice(elementIndex, 0, newNode as unknown as Element);
       }
+      (newNode as any).parentNode = this;
     }
-    (newNode as any).parentNode = this;
     return newNode;
   }
 
   removeChild<T extends Node>(child: T): T {
     const index = this.childNodes.indexOf(child);
     if (index !== -1) this.childNodes.splice(index, 1);
-    if ((child as any).nodeType === 1) {
+    if (child.nodeType === 1) {
       const elementIndex = this.children.indexOf(child as unknown as Element);
       if (elementIndex !== -1) this.children.splice(elementIndex, 1);
     }
@@ -60,7 +61,7 @@ class SSRDocumentFragment {
     const index = this.childNodes.indexOf(oldChild);
     if (index !== -1) {
       this.childNodes[index] = newChild;
-      if ((oldChild as any).nodeType === 1 && (newChild as any).nodeType === 1) {
+      if (oldChild.nodeType === 1 && newChild.nodeType === 1) {
         const elementIndex = this.children.indexOf(oldChild as Element);
         if (elementIndex !== -1) {
           this.children[elementIndex] = newChild as unknown as Element;
@@ -85,6 +86,8 @@ export class NucloDocument {
     this.body = new NucloElement('body') as unknown as ExpandedElement;
   }
   
+  createElement<TTagName extends ElementTagName>(tagName: TTagName, options?: unknown): ExpandedElement<TTagName>;
+  createElement(tagName: string, options?: unknown): ExpandedElement;
   createElement(tagName: string, _options?: unknown): ExpandedElement {
     return new NucloElement(tagName) as unknown as ExpandedElement;
   }

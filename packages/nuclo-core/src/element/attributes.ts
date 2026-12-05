@@ -9,7 +9,8 @@ import {
 	hasReactiveClassName,
 	addStaticClasses,
 	mergeReactiveClassName,
-	mergeStaticClassName
+	mergeStaticClassName,
+	classWritten
 } from "./class-name";
 
 type AttributeKey<TTagName extends ElementTagName> = keyof ExpandedElementAttributes<TTagName>;
@@ -83,6 +84,9 @@ export function setAttributeValue(
     mergeStaticClassName(el, String(v));
     return;
   }
+  // Written below without going through class-name.ts (`class`, an unmerged
+  // or SVG `className`): a claimed element's stale class is replaced here.
+  if (key === 'class' || key === 'className') classWritten(el);
 
   // SVG elements should always use setAttribute for most attributes
   // because many SVG properties are read-only (className included)

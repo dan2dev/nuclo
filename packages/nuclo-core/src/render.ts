@@ -84,6 +84,11 @@ export function render(
   parent?: Element,
   index?: number,
 ): Comment;
+export function render<TTagName extends SVGTagName>(
+  nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+  parent?: Element,
+  index?: number,
+): SVGElementTagNameMap[TTagName];
 export function render<TTagName extends ElementTagName = ElementTagName>(
   nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
   parent?: Element,
@@ -146,6 +151,10 @@ export function hydrate(
   nodeModFn: MarkerModifier | (() => MarkerModifier),
   parent?: Element,
 ): Comment;
+export function hydrate<TTagName extends SVGTagName>(
+  nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+  parent?: Element,
+): SVGElementTagNameMap[TTagName];
 export function hydrate<TTagName extends ElementTagName = ElementTagName>(
   nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
   parent?: Element,
@@ -194,6 +203,10 @@ export function forceUpdate(
   nodeModFn: MarkerModifier | (() => MarkerModifier),
   parent?: Element,
 ): Comment;
+export function forceUpdate<TTagName extends SVGTagName>(
+  nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+  parent?: Element,
+): SVGElementTagNameMap[TTagName];
 export function forceUpdate<TTagName extends ElementTagName = ElementTagName>(
   nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
   parent?: Element,

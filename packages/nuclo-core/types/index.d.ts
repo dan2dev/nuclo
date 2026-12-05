@@ -25,7 +25,7 @@ export function list<T, TTagName extends ElementTagName = ElementTagName>(
 ): ListModifier<TTagName>;
 export function when<TTagName extends ElementTagName = ElementTagName>(
   condition: WhenCondition,
-  ...content: WhenContent<TTagName>[]
+  ...content: NoInfer<WhenContent<TTagName>>[]
 ): WhenBuilder<TTagName>;
 export function region(options: RegionOptions): MarkerModifier;
 export function into(id: string, ...content: WhenContent[]): MarkerModifier;
@@ -41,6 +41,11 @@ export function render(
   parent?: Element,
   index?: number,
 ): Comment;
+export function render<TTagName extends SVGTagName>(
+  nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+  parent?: Element,
+  index?: number,
+): SVGElementTagNameMap[TTagName];
 export function render<TTagName extends ElementTagName = ElementTagName>(
   nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
   parent?: Element,
@@ -50,6 +55,10 @@ export function hydrate(
   nodeModFn: MarkerModifier | (() => MarkerModifier),
   parent?: Element,
 ): Comment;
+export function hydrate<TTagName extends SVGTagName>(
+  nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+  parent?: Element,
+): SVGElementTagNameMap[TTagName];
 export function hydrate<TTagName extends ElementTagName = ElementTagName>(
   nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
   parent?: Element,
@@ -59,6 +68,10 @@ export function forceUpdate(
   nodeModFn: MarkerModifier | (() => MarkerModifier),
   parent?: Element,
 ): Comment;
+export function forceUpdate<TTagName extends SVGTagName>(
+  nodeModFn: DetachedSVGElementFactory<TTagName> | (() => DetachedSVGElementFactory<TTagName>),
+  parent?: Element,
+): SVGElementTagNameMap[TTagName];
 export function forceUpdate<TTagName extends ElementTagName = ElementTagName>(
   nodeModFn: NodeModFn<TTagName> | (() => NodeModFn<TTagName>),
   parent?: Element,
@@ -84,7 +97,7 @@ export function on<TTagName extends ElementTagName = ElementTagName>(
   listener: DestroyCallback<HTMLElementTagNameMap[TTagName]>,
 ): NodeModFn<TTagName>;
 export function on<K extends string, E extends Event = Event, TTagName extends ElementTagName = ElementTagName>(
-  type: K,
+  type: K extends "mount" | "destroy" ? never : K,
   listener: TypedEventListener<HTMLElementTagNameMap[TTagName], E>,
   options?: boolean | AddEventListenerOptions
 ): NodeModFn<TTagName>;

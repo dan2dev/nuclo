@@ -67,7 +67,7 @@
 
 import { logError } from "../shared/errors";
 import { isBrowser } from "../shared/environment";
-import { isForceHydrating, isSerializing } from "../hydration";
+import { isHydrating, isSerializing } from "../hydration";
 
 type CallbackSlot<T> = T | T[];
 
@@ -156,11 +156,12 @@ export function registerMount<TElement extends Element>(
   // already disposed. Dropped rather than stored so it can't grow the
   // record's callback list for an element that will never mount again.
   if (record.state === STATE_DISPOSED) return;
-  // forceUpdate() reclaim: the element is already Mounted — its original
-  // callbacks stay in force. Re-applied hooks are dropped: mount must not
-  // re-fire for an element that never left the document, and repeated force
-  // passes must not grow the callback slots.
-  if (record.state !== STATE_PENDING && isForceHydrating()) return;
+  // forceUpdate() reclaim, or hydrate() run again over a live tree: the
+  // element is already Mounted — its original callbacks stay in force.
+  // Re-applied hooks are dropped: mount must not re-fire for an element that
+  // never left the document, and repeated passes must not grow the callback
+  // slots. A first hydrate() finds every record Pending and registers.
+  if (record.state !== STATE_PENDING && isHydrating()) return;
   record.mount = pushSlot(record.mount, callback as MountCallback<Element>);
 }
 
@@ -172,7 +173,7 @@ export function registerDestroy<TElement extends Element>(
   if (shouldSkip()) return;
   const record = ensureRecord(element);
   if (record.state === STATE_DISPOSED) return; // see registerMount()
-  if (record.state !== STATE_PENDING && isForceHydrating()) return; // see registerMount()
+  if (record.state !== STATE_PENDING && isHydrating()) return; // see registerMount()
   record.destroy = pushSlot(record.destroy, callback as DestroyCallback<Element>);
 }
 

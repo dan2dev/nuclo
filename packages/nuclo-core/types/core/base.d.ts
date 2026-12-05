@@ -3,11 +3,32 @@ import "./lifecycle";
 
 declare const anyParentNodeModifierTag: unique symbol;
 
+type IfEquals<X, Y, A, B> =
+  (<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2) ? A : B;
+
+// Settable, non-method IDL properties: readonly members (nodeType, children…),
+// token lists (classList, relList… read as a DOMTokenList, written as a string)
+// and methods (click, appendChild…) are not attributes.
+type SettableKeys<TElement> = {
+  [K in keyof TElement]-?: K extends `on${string}`
+    ? never
+    : TElement[K] extends ((...args: never[]) => unknown) | DOMTokenList
+      ? never
+      : IfEquals<{ [Q in K]: TElement[K] }, { -readonly [Q in K]: TElement[K] }, K, never>;
+}[keyof TElement];
+
 type NativeElementAttributes<TTagName extends ElementTagName> = {
-  [K in keyof HTMLElementTagNameMap[TTagName] as K extends `on${string}` ? never : K]?:
-    K extends "style"
-      ? ValueOrFactory<CSSStyleObject>
-      : ValueOrFactory<HTMLElementTagNameMap[TTagName][K]>;
+  className?: ValueOrFactory<string | { readonly className: string } | null | undefined>;
+  style?: ValueOrFactory<CSSStyleObject | null | undefined>;
+} & {
+  [K in Exclude<SettableKeys<HTMLElementTagNameMap[TTagName]>, "className" | "style">]?:
+    ValueOrFactory<HTMLElementTagNameMap[TTagName][K] | null | undefined>;
+};
+
+// Readonly members and methods are rejected instead of falling through to
+// the custom-attribute index signature.
+type NonSettableAttributes<TTagName extends ElementTagName> = {
+  [K in Exclude<keyof HTMLElementTagNameMap[TTagName], SettableKeys<HTMLElementTagNameMap[TTagName]> | "style" | `on${string}` | keyof Object>]?: never;
 };
 
 type LowercaseEventAttributes<TTagName extends ElementTagName> = {
@@ -45,7 +66,7 @@ declare global {
       ? CSSStyleDeclaration[K] extends string
         ? K
         : never
-      : never]?: string | number;
+      : never]?: string | number | null;
   };
 
   // Core element attribute types
@@ -54,10 +75,14 @@ declare global {
   > = NativeElementAttributes<TTagName>
     & CamelCaseEventAttributes<TTagName>
     & LowercaseEventAttributes<TTagName>
+    & NonSettableAttributes<TTagName>
     & LifecycleElementAttributes<TTagName>
     & {
       // Allow custom attributes (data-*, aria-*, etc.)
-      [key: string]: ValueOrFactory<unknown>;
+      [key: string]:
+        | string | number | boolean | bigint | null | undefined
+        | ((...args: never[]) => unknown)
+        | NativeElementAttributes<TTagName>[keyof NativeElementAttributes<TTagName>];
     };
 
   export type DetachedExpandedElementFactory<
@@ -77,8 +102,7 @@ declare global {
   // Core element type
   export type ExpandedElement<
     TTagName extends ElementTagName = ElementTagName,
-  > = Partial<Omit<HTMLElementTagNameMap[TTagName], "tagName">> &
-    Pick<HTMLElementTagNameMap[TTagName], "tagName">;
+  > = Partial<Omit<HTMLElementTagNameMap[TTagName], keyof HTMLElement>> & HTMLElement;
 
   /** A block or portal modifier returns its comment anchor. */
   export type MarkerModifier = (parent: ExpandedElement, index: number) => Comment;
@@ -98,7 +122,7 @@ declare global {
   export type NodeModFn<TTagName extends ElementTagName = ElementTagName> = (
     parent: ExpandedElement<TTagName>,
     index: number,
-  ) => NodeMod<TTagName> | void;
+  ) => NodeRenderable<TTagName> | void;
 
   export type NodeModLike<TTagName extends ElementTagName = ElementTagName> =
     | NodeMod<TTagName>

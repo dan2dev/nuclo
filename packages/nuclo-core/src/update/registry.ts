@@ -3,10 +3,11 @@
  * Single source of truth — imported by reactive-text.ts and reactive-attributes.ts.
  *
  * Registry structure: the iteration sets only hold WeakRefs; the entries live
- * in WeakMaps keyed by the node, one flat object per node (its WeakRef plus
- * its reactive state). Storing entries in a strongly-held map would pin the
- * node in memory forever; with WeakMap storage the whole entry is collectible
- * as soon as the node is unreachable.
+ * on the node itself under a symbol, one flat object per node (its WeakRef
+ * plus its reactive state). Storing entries in a strongly-held map would pin
+ * the node in memory forever; owned by the node, the whole entry is
+ * collectible as soon as the node is unreachable — and reading it is a
+ * property load instead of a WeakMap hash probe on every update() visit.
  *
  * Dead WeakRefs left in the iteration sets are pruned by the notify passes as
  * they iterate (deref() === undefined, or node disconnected). Registration is
@@ -64,17 +65,35 @@ export interface ReactiveElementEntry {
   attributeResolvers: AttributeResolverRecord[];
 }
 
+const ENTRY = Symbol("nuclo.reactive");
+
+/** A node's entry, kept on the node; WeakMap-shaped for its callers. */
+function entryStore<TNode extends Node, TEntry>() {
+  type Host = TNode & { [ENTRY]?: TEntry };
+  return {
+    get(node: Host) { return node[ENTRY]; },
+    has(node: Host) { return node[ENTRY] !== undefined; },
+    set(node: Host, entry: TEntry) { node[ENTRY] = entry; },
+    delete(node: Host) {
+      if (node[ENTRY] === undefined) return false;
+      // Assigned, not `delete`d: deleting would drop the node out of fast property mode.
+      node[ENTRY] = undefined;
+      return true;
+    },
+  };
+}
+
 /** Iteration set of weak references to reactive text nodes (owned by the scope index). */
 export const reactiveTextNodes = all[TEXT_KIND] as Set<WeakRef<Text>>;
 
 /** O(1) lookup of a reactive text node's entry. */
-export const reactiveTextNodesByNode = new WeakMap<Text, ReactiveTextEntry>();
+export const reactiveTextNodesByNode = entryStore<Text, ReactiveTextEntry>();
 
 /** Iteration set of weak references to reactive elements (owned by the scope index). */
 export const reactiveElements = all[ELEMENT_KIND] as Set<WeakRef<Element>>;
 
 /** O(1) lookup of a reactive element's entry. */
-export const reactiveElementsByNode = new WeakMap<Element, ReactiveElementEntry>();
+export const reactiveElementsByNode = entryStore<Element, ReactiveElementEntry>();
 
 /**
  * Registers a reactive text node. Re-registration (e.g. repeated hydration)
@@ -102,6 +121,30 @@ export function registerReactiveElement(element: Element): ReactiveElementEntry 
     reactiveElementsByNode.set(element, entry);
   }
   return entry;
+}
+
+/**
+ * forceUpdate() reclaim: drops the element's resolvers (the new build
+ * registers its own) but keeps the registration. Unregistering would mint a
+ * new WeakRef on re-registration and strand the old one — still live, so
+ * never swept — in every scope member set that holds it.
+ */
+export function resetReactiveElement(element: Element) {
+  const entry = reactiveElementsByNode.get(element);
+  if (entry) entry.attributeResolvers.length = 0;
+}
+
+/**
+ * forceUpdate() reclaim of a text node the new build makes static: an
+ * existing registration is kept (same reason as resetReactiveElement) and
+ * pinned to the static text.
+ */
+export function freezeReactiveTextNode(node: Text, text: string) {
+  const entry = reactiveTextNodesByNode.get(node);
+  if (entry) {
+    entry.resolver = () => text;
+    entry.lastValue = text;
+  }
 }
 
 /** Unregisters a reactive text node (called when nuclo removes it). */

@@ -104,7 +104,9 @@ class WhenBuilderImpl<TTagName extends ElementTagName = ElementTagName> {
     renderWhenContent(runtime);
 
     // Record which branch was rendered so hydration can detect mismatches.
-    startMarker.textContent = encodeBranch(index, runtime.activeIndex);
+    // Nothing hydrates a pure client render: its marker text is never read
+    // (a forceUpdate() reclaim asks the live runtime), so it is not rewritten.
+    if (!isBrowser || isHydrating() || isSerializing()) startMarker.textContent = encodeBranch(index, runtime.activeIndex);
 
     return startMarker;
   }
@@ -190,22 +192,39 @@ class WhenBuilderImpl<TTagName extends ElementTagName = ElementTagName> {
   }
 }
 
+interface Chained<TTagName extends ElementTagName> {
+  [WHEN_BUILDER]: WhenBuilderImpl<TTagName>;
+  when: typeof chainWhen<TTagName>;
+  else: typeof chainElse<TTagName>;
+}
+
+// Shared by every builder function and reading their builder from `this`:
+// a when() block costs one closure, not three plus a property bag.
+function chainWhen<TTagName extends ElementTagName>(
+  this: Chained<TTagName>,
+  condition: WhenCondition,
+  ...content: WhenContent<TTagName>[]
+): WhenBuilder<TTagName> {
+  return createWhenBuilderFunction(this[WHEN_BUILDER].cloneWith({ condition, content }));
+}
+
+function chainElse<TTagName extends ElementTagName>(
+  this: Chained<TTagName>,
+  ...content: WhenContent<TTagName>[]
+): WhenBuilder<TTagName> {
+  return createWhenBuilderFunction(this[WHEN_BUILDER].cloneWith(undefined, content));
+}
+
 export function createWhenBuilderFunction<TTagName extends ElementTagName>(
   builder: WhenBuilderImpl<TTagName>
 ): WhenBuilder<TTagName> {
   const nodeModFn = function(host: ExpandedElement<TTagName>, index: number): Node {
     return builder.render(host, index);
-  };
-
-  return Object.assign(nodeModFn, {
-    [WHEN_BUILDER]: builder,
-    when: function(condition: WhenCondition, ...content: WhenContent<TTagName>[]): WhenBuilder<TTagName> {
-      return createWhenBuilderFunction(builder.cloneWith({ condition, content }));
-    },
-    else: function(...content: WhenContent<TTagName>[]): WhenBuilder<TTagName> {
-      return createWhenBuilderFunction(builder.cloneWith(undefined, content));
-    },
-  }) as unknown as WhenBuilder<TTagName>;
+  } as ((host: ExpandedElement<TTagName>, index: number) => Node) & Chained<TTagName>;
+  nodeModFn[WHEN_BUILDER] = builder;
+  nodeModFn.when = chainWhen;
+  nodeModFn.else = chainElse;
+  return nodeModFn as unknown as WhenBuilder<TTagName>;
 }
 
 export { WhenBuilderImpl };

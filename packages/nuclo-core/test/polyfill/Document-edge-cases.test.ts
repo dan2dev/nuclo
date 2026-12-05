@@ -76,10 +76,10 @@ describe('SSRDocumentFragment edge cases', () => {
       // orphan is not in frag's childNodes
       frag.insertBefore(child2, orphan as unknown as Node);
 
-      // child2 should still get parentNode set
-      expect((child2 as any).parentNode).toBe(frag);
-      // But it should NOT be inserted into childNodes since refNode wasn't found
+      // child2 is not inserted since refNode wasn't found, so it gets no parent
       expect((frag as any).childNodes.length).toBe(1);
+      expect((frag as any).children.length).toBe(1);
+      expect((child2 as any).parentNode).toBe(null);
     });
   });
 
@@ -167,10 +167,26 @@ describe('SSRDocumentFragment – branch edge cases', () => {
 
     expect((frag as any).childNodes[0]).toBe(el);
     expect((frag as any).childNodes[1]).toBe(text);
-    // el should NOT be in children since refNode wasn't found in children
-    // Actually per the code: it only checks children.indexOf(refNode), and refNode is text (not in children)
-    // so elementIndex === -1 and the splice is skipped — el is NOT added to children by insertBefore
-    // But it WAS an element... this is a known limitation of the SSR polyfill
+    // refNode is a text node (absent from children): el still joins children
+    expect((frag as any).children).toEqual([el]);
+  });
+
+  it('insertBefore keeps children in document order around text and comment references', () => {
+    const doc = new NucloDocument();
+    const frag = doc.createDocumentFragment();
+    const first = doc.createElement('a');
+    const comment = doc.createComment('c');
+    const last = doc.createElement('b');
+    const middle = doc.createElement('i');
+
+    frag.appendChild(first);
+    frag.appendChild(comment);
+    frag.appendChild(last);
+    frag.insertBefore(middle, comment);
+
+    expect((frag as any).childNodes).toEqual([first, middle, comment, last]);
+    expect((frag as any).children).toEqual([first, middle, last]);
+    expect((middle as any).parentNode).toBe(frag);
   });
 
   it('replaceChild when oldChild is an element but not found in children array', () => {
