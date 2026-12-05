@@ -312,6 +312,8 @@ function build(lv: readonly Level[]): Instance | undefined {
 /** Renders one level with an outlet over its own children, so a child swap touches only that subtree. */
 function renderLevel(instance: Instance, layer: Layer): ListRenderResult {
   const outlet: Outlet = () => list(() => instance.children, (child: Instance) => renderLevel(child, layer));
+  // A re-run of the page (forceUpdate()) registers its guards again: the earlier run's are dropped.
+  instance.guards.length = 0;
   const beforeLeave = (guard: LeaveGuard): void => void instance.guards.push(guard);
   return instance.level.component(instance.level.ctx, { layer, data: instance.level.data, outlet, beforeLeave });
 }

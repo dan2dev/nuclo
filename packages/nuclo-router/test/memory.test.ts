@@ -581,3 +581,54 @@ describe("an app that reads the router", () => {
     route.stop();
   });
 });
+
+describe("leave guards", () => {
+  /** Every guard closure the page registered, one per run of the component. */
+  let guards: WeakRef<object>[] = [];
+  const Guarded: PageComponent = (_ctx, { beforeLeave }) => {
+    const guard = (): boolean => true;
+    guards.push(new WeakRef(guard));
+    beforeLeave(guard);
+    return div({ id: "guarded" });
+  };
+
+  function guardTable() {
+    return { "/": () => Guarded, "/about": () => About };
+  }
+
+  itGc("forceUpdate() releases the guards of the page's earlier runs", async () => {
+    async function capture(): Promise<Route> {
+      guards = [];
+      const router = createRouter(guardTable(), { preload: false });
+      const route = await router.start("/");
+      render(App(router), mount());
+      for (let i = 0; i < 5; i++) forceUpdate();
+      return route;
+    }
+
+    const route = await capture();
+    await collectGarbage();
+    expect(guards.length).toBe(6);
+    // The page is still mounted: only its last run's guard is in force.
+    expect(alive(guards)).toBe(1);
+    route.stop();
+  });
+
+  itGc("a page navigated away from releases its guards", async () => {
+    async function capture(): Promise<Route> {
+      guards = [];
+      const router = createRouter(guardTable(), { preload: false });
+      const route = await router.start("/");
+      render(App(router), mount());
+      forceUpdate();
+      await router.go("/about");
+      return route;
+    }
+
+    const route = await withoutJsdomHistory(capture);
+    await collectGarbage();
+    expect(route.path).toBe("/about");
+    expect(alive(guards)).toBe(0);
+    route.stop();
+  });
+});

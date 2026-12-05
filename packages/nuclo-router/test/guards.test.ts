@@ -281,4 +281,15 @@ describe("beforeLeave()", () => {
     await flush();
     expect(window.location.pathname).toBe("/other");
   });
+
+  it("asks a guard once, however often forceUpdate() re-ran the page", async () => {
+    const asked = vi.fn(() => true);
+    guard = asked;
+    const { route } = await show();
+    forceUpdate();
+    forceUpdate();
+
+    await route.go("/other");
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
 });
