@@ -157,14 +157,14 @@
     },
     "packages/create-nuclo": {
       "name": "create-nuclo",
-      "version": "0.3.48",
+      "version": "0.3.49",
       "bin": {
         "create-nuclo": "src/create-nuclo.mjs",
       },
     },
     "packages/nuclo-core": {
       "name": "nuclo",
-      "version": "0.3.48",
+      "version": "0.3.49",
       "devDependencies": {
         "@types/node": "^26.6.11",
         "@vitest/coverage-v8": "5.1.2",
@@ -176,7 +176,7 @@
     },
     "packages/nuclo-router": {
       "name": "nuclo-router",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "devDependencies": {
         "@types/node": "^26.6.6",
         "jsdom": "^30.1.3",
