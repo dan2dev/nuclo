@@ -129,6 +129,13 @@ export function indexPending() {
     queue.length = 0;
   }
   rootsMemo = null;
+  // A scoped pass only prunes its roots' members: without this, an app that
+  // never calls a bare update() keeps a dead ref in the global sets for every
+  // node removed behind nuclo's back.
+  for (let k = 0; k < KINDS; k++) {
+    const set = all[k];
+    if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepCollected(set);
+  }
 }
 
 type ScopeId = string;

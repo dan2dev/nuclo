@@ -1,7 +1,7 @@
 /// <reference path="../../types/index.d.ts" />
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { membersOf, TEXT_KIND, ELEMENT_KIND, LIST_KIND, WHEN_KIND } from "../../src/update/scope";
+import { all, membersOf, TEXT_KIND, ELEMENT_KIND, LIST_KIND, WHEN_KIND } from "../../src/update/scope";
 import "../../src";
 
 /**
@@ -68,5 +68,61 @@ describe("scope member sets — real GC", () => {
     expect(weak.deref()).toBeUndefined();
     weak = null;
     host.remove();
+  }, 30_000);
+
+  itGc("scoped-only updates sweep the global sets of nodes removed behind nuclo's back", async () => {
+    update();
+    const root = render(div(scope("only"))) as unknown as Element;
+    for (let round = 0; round < 4; round++) {
+      for (let i = 0; i < 100; i++) {
+        const host = root.appendChild(document.createElement("div"));
+        render(b({ title: () => `${i}` }, () => `${i}`), host);
+        host.remove(); // raw removal: no cleanup pass runs
+      }
+      await collectGarbage();
+      update("only");
+    }
+    // 400 of each went by; the amortized sweep keeps what is left under one doubling.
+    expect(all[ELEMENT_KIND].size).toBeLessThan(200);
+    expect(all[TEXT_KIND].size).toBeLessThan(200);
+    root.remove();
+  }, 30_000);
+
+  itGc("a root no update(id) ever names keeps its member sets bounded while its rows churn", async () => {
+    let items = [{ i: 0 }];
+    const root = render(
+      div(scope("unnamed"), ul(list(() => items, (it) => li({ title: () => `${it.i}` }, () => `${it.i}`)))),
+    ) as unknown as Element;
+    // One row replaced per pass, 600 passes, a GC every 50: only bare update() runs.
+    for (let i = 1; i <= 600; i++) {
+      items = [{ i }];
+      update();
+      if (i % 50 === 0) await collectGarbage();
+    }
+    expect(root.textContent).toBe("600");
+    expect(membersOf(root, ELEMENT_KIND).size).toBeLessThan(200);
+    expect(membersOf(root, TEXT_KIND).size).toBeLessThan(200);
+    root.remove();
+  }, 30_000);
+
+  itGc("the sweep keeps live nodes that are still detached", async () => {
+    update();
+    let n = 0;
+    const root = render(div(scope("sweeper"))) as unknown as Element;
+    // Trees built ahead of time and held by the app: registered, alive, not attached yet.
+    const hosts = Array.from({ length: 100 }, () => {
+      const host = document.createElement("div");
+      render(b({ title: () => `${n}` }, () => `${n}`), host);
+      return host;
+    });
+    expect(all[TEXT_KIND].size).toBeGreaterThanOrEqual(100);
+    await collectGarbage();
+    update("sweeper"); // past the sweep threshold: nothing live may go
+    for (const host of hosts) root.appendChild(host);
+    n = 1;
+    update();
+    expect(root.textContent).toBe("1".repeat(100));
+    expect((hosts[99].firstChild as Element).getAttribute("title")).toBe("1");
+    root.remove();
   }, 30_000);
 });
