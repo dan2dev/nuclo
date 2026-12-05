@@ -15,10 +15,11 @@ declare global {
   /**
    * Called once, after the element has been created and connected to the
    * live document. May return a cleanup function — equivalent to also
-   * registering it with `on("destroy", ...)` / `{ onDestroy }`.
+   * registering it with `on("destroy", ...)` / `{ onDestroy }`. An async
+   * callback is allowed; its promise is ignored (no cleanup).
    */
   export type MountCallback<TElement extends Element = HTMLElement> =
-    (element: TElement) => void | MountCleanup;
+    (element: TElement) => void | MountCleanup | Promise<void>;
 
   /** Called once the element has been removed. */
   export type DestroyCallback<TElement extends Element = HTMLElement> =

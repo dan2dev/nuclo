@@ -356,6 +356,7 @@ div(on("mount", (el) => {
 div(on("destroy", (el) => {
   type _El = Expect<Equal<typeof el, HTMLDivElement>>;
 }));
+div(on("mount", async () => {}), { onMount: async () => {} });
 div(on("click", () => {}, true), on("click", () => {}, { once: true }));
 div(on("my-event", (e) => {
   type _Event = Expect<Equal<typeof e, Event & { currentTarget: HTMLDivElement }>>;
