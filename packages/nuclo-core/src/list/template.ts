@@ -10,12 +10,11 @@
  *  1. analyzes the first row's factory tree (via the internal factory
  *     metadata symbols) and, when every modifier falls into a supported
  *     shape, records a slot program for the row;
- *  2. clones the first row's built element as a skeleton (cloneNode does not
- *     copy property-assigned `on*` handlers or reactive registrations, and
- *     reactive classNames are scrubbed so a selected first row can't leak
- *     its state into the skeleton);
- *  3. builds every other row as skeleton.cloneNode(true) + a patch pass that
- *     walks the new factory tree in lockstep with the slot program.
+ *  2. builds a skeleton from the first row's static slots only (no reactive
+ *     value, no handler, no when() content — see buildStaticRow());
+ *  3. builds every row, the first included, as skeleton.cloneNode(true) + a
+ *     patch pass that walks the row's factory tree in lockstep with the slot
+ *     program.
  *
  * on() modifiers for native DOM events are supported: they only attach a
  * listener to their parent, so each clone replays them exactly as the normal
@@ -50,11 +49,12 @@ import { eventAttributeToProperty, setEventAttribute } from "../element/event-at
 import { applyReactiveStyle, assignInlineStyles } from "../element/inline-style";
 import { removeAllListeners } from "../element/events";
 import { hasClassTokens, mergedClassName } from "../element/class-name";
-import { isClassNameOnlyObject } from "../element/modifiers";
+import { classNameOf, isClassNameOnlyObject } from "../element/modifiers";
 import { isNode } from "../shared/type-guards";
 import { cleanupNodeTree } from "../shared/dom";
-import { getWhenBuilder } from "../when/builder";
-import { cleanupReactiveElement, cleanupReactiveTextNode, reactiveElementsByNode, type AttributeResolverRecord } from "../update/registry";
+import { isWhen, renderWhen, whenProducesNodes } from "../when/builder";
+import type { AttributeResolverRecord } from "../update/registry";
+import { logError } from "../shared/errors";
 import { createAttributeRecord, updateAttributeRecord } from "../update/reactive-attributes";
 import { toText } from "../update/reactive-text";
 
@@ -85,8 +85,8 @@ export const LEAF_STRIDE = 4;
  * array plus an object per leaf, which is the bulk of a template row's
  * retained bookkeeping and allocation.
  *
- * After the leaves come the elements of the row's `on*` handlers, one per
- * handler, when the template keeps them (see TemplateNode.held).
+ * After the leaves come the row's delegated `on*` handlers, one per handler
+ * (see TemplateNode.held).
  */
 export type RowLeaves = unknown[];
 
@@ -132,11 +132,10 @@ export interface AttrSpec {
    * not copy (e.g. a <select>'s value) — those rows always write.
    */
   cloned: boolean;
-  /**
-   * Events: where the row's leaves array keeps this handler's element (see
-   * TemplateNode.held); -1 when it is not kept.
-   */
+  /** Events: where the row's leaves array keeps this handler (see TemplateNode.held); -1 when not delegated. */
   hold: number;
+  /** Reactive kinds: the leaf's index in a row's leaves, relative to its element's first leaf. */
+  at: number;
   /** Static attrs: first-row value. Events: normalized native property name. Else undefined (one shape for every spec). */
   value: unknown;
 }
@@ -158,17 +157,35 @@ export interface TemplateSlot {
    * marker and a child's own modifiers are numbered from it).
    */
   at: number;
+  /** SLOT_REACTIVE_TEXT / SLOT_CLASS: the leaf's index relative to the element's first leaf; SLOT_CHILD: where the child's leaves start. */
+  leaf: number;
 }
 
 function slot(kind: number, keys: AttrSpec[] | null = null, child: TemplateNode | null = null): TemplateSlot {
-  return { kind, keys, child, at: 0 };
+  return { kind, keys, child, at: 0, leaf: 0 };
+}
+
+/** One object shape for every spec, like slot(). */
+function attrSpec(key: string, kind: number, value?: unknown): AttrSpec {
+  return { key, kind, prop: false, cloned: false, hold: -1, at: -1, value };
+}
+
+/**
+ * A delegated handler: its event type, and where its element is in the row —
+ * per level below the row, the element's tag and how many earlier siblings
+ * have that tag. Text nodes and elements of other tags that something else
+ * puts into the row (a translation tool wrapping text in <font>, an extension
+ * adding its own element) leave that unchanged.
+ */
+export interface HeldHandler {
+  type: string;
+  tags: string[];
+  nth: number[];
 }
 
 export interface TemplateNode {
   tag: string;
   slots: TemplateSlot[];
-  /** This element carries event handlers (an on() modifier or an `on*` attribute). */
-  events: boolean;
   /** Any element in this subtree (itself included) carries event handlers. */
   subtreeEvents: boolean;
   /**
@@ -186,13 +203,6 @@ export interface TemplateNode {
   lastNode: number;
   /** Slots a row's RowLeaves array needs (LEAF_STRIDE per dynamic leaf, subtree included). */
   leafCount: number;
-  /**
-   * A reactive attribute sits in this subtree. A clone of the first row would
-   * carry that row's resolved value into every row whose resolver returns
-   * null (which writes nothing), so the skeleton is built from the static
-   * slots instead — see buildStaticRow().
-   */
-  pristine: boolean;
   /** A when() block sits in this subtree: cleanup has its content to visit. */
   blocks: boolean;
   /**
@@ -208,14 +218,32 @@ export interface TemplateNode {
    */
   tracked: boolean;
   /**
-   * Root only, set by holdHandlers(): the handler property of every
-   * `eventProps` entry in the row, in the order the row's leaves array keeps
-   * their elements after its leaves. Cleanup then nulls them without walking
-   * the row: the walk had to re-create the JS wrapper of every node it passed,
-   * which was most of what a bulk clear cost. Null when cleanup has to walk
-   * anyway (a tracked listener or a when() block in the row).
+   * Root only, set by holdHandlers(): every `on*` handler in the row, in the
+   * order the row's leaves array keeps them. The list delegates them — one
+   * capture listener per event type on its host, see dispatchRow() — instead
+   * of giving every element its own handler: that was ~150 bytes of engine
+   * memory per handler, a setter call to attach and another to release, and
+   * kept the element's JS wrapper alive. A row keeps only the handlers, and
+   * its elements that carry nothing else are never touched. Removed rows
+   * need nothing: off the host, no event reaches them. Null when the row has
+   * a tracked listener or a when() block (elements whose listeners cleanup
+   * walks to release, children whose index varies), or an event the host
+   * must not listen for in their place.
    */
-  held: string[] | null;
+  held: HeldHandler[] | null;
+  /**
+   * Only static attributes, nulls, delegated handlers and inert children: a
+   * row giving it the skeleton's values needs nothing from its DOM (see
+   * inertDiffers()).
+   */
+  inert: boolean;
+  /**
+   * Index of the last slot whose node every row has to reach (text to write,
+   * a child that is not inert, a when() block); -1 when there is none. The
+   * patch pass stops reading sibling pointers there: each firstChild /
+   * nextSibling is a DOM getter call that creates the node's JS wrapper.
+   */
+  lastDom: number;
 }
 
 /**
@@ -227,34 +255,20 @@ export interface TemplateNode {
 export const NO_LEAVES: RowLeaves = [];
 
 /**
- * Write cursor into the row being patched. A template knows its leaf count,
- * so each row gets an exact-size array written by index — no shared scratch
- * buffer to push into and slice out of. A resolver probed mid-row may render
- * a nested list, which opens rows of its own: callers save the cursor with
- * leafCursor() before openLeaves() and put it back after the row.
+ * A row's exact-size leaves array. Every leaf has a fixed index
+ * (TemplateSlot.leaf, AttrSpec.at), so rows are written by index — no cursor,
+ * nothing for a nested list rendered mid-row to disturb.
  */
-let leafPos = 0;
-
-export function leafCursor() {
-  return leafPos;
-}
-
-export function restoreLeafCursor(pos: number) {
-  leafPos = pos;
-}
-
 export function openLeaves(tmpl: TemplateNode): RowLeaves {
-  leafPos = 0;
   const size = tmpl.leafCount + (tmpl.held === null ? 0 : tmpl.held.length);
   return size === 0 ? NO_LEAVES : new Array<unknown>(size);
 }
 
-function putLeaf(leaves: RowLeaves, kind: number | string, node: Node, fn: unknown, last: string | null) {
-  leaves[leafPos] = kind;
-  leaves[leafPos + 1] = node;
-  leaves[leafPos + 2] = fn;
-  leaves[leafPos + 3] = last;
-  leafPos += LEAF_STRIDE;
+function putLeaf(leaves: RowLeaves, at: number, kind: number | string, node: Node, fn: unknown, last: string | null) {
+  leaves[at] = kind;
+  leaves[at + 1] = node;
+  leaves[at + 2] = fn;
+  leaves[at + 3] = last;
 }
 
 export interface ListTemplate {
@@ -284,8 +298,9 @@ function setsAttribute(slots: readonly TemplateSlot[], key: string) {
   return false;
 }
 
-/** Properties that replace the element's children when written. */
-const replacesChildren = (key: string) => key === "innerHTML" || key === "textContent" || key === "innerText" || key === "outerHTML" || key === "outerText";
+/** Setters that replace the element's children (`text`: an <a>/<option>/<title>/<script>'s). */
+const replacesChildren = (key: string, tag: string) =>
+  key === "innerHTML" || key === "textContent" || key === "innerText" || key === "text" || key === "defaultValue" || (key === "value" && tag === "output");
 
 /** False for a getter-only property (`form`, `list`): the normal build falls back to the attribute. */
 function isWritable(target: object, key: string) {
@@ -436,7 +451,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
       }
       // A when() block whose content only produces nodes.
       // Not in a <select>: its value waits for options a block may bring.
-      if (tag !== "select" && getWhenBuilder(mod)?.producesNodes()) {
+      if (tag !== "select" && isWhen(mod) && whenProducesNodes(mod)) {
         slots.push(slot(SLOT_WHEN));
         continue;
       }
@@ -453,7 +468,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         const key = keys[k];
         const v = attrs[key];
         if (v == null) {
-          specs.push({ key, kind: ATTR_NULL, prop: false, cloned: false, hold: -1, value: undefined });
+          specs.push(attrSpec(key, ATTR_NULL));
           continue;
         }
         // The same key set by two attribute objects (className merging, or a
@@ -465,7 +480,9 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
         if (specsSet(specs, attributeOf(key))) return null;
         // Applied before the options exist, the normal build's has no effect.
         if (key === "selectedIndex" && tag === "select") return null;
-        if (replacesChildren(key)) replaces = true;
+        // Replaces the element itself, which a clone's patch cannot follow.
+        if (key === "outerHTML" || key === "outerText") return null;
+        if (replacesChildren(key, tag)) replaces = true;
         if (setsAttribute(slots, key)) {
           // The exception: a reactive className after the element's one
           // static className. Each row merges them from its own values.
@@ -478,21 +495,21 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
           // A style resolver is a reactive attribute with its own applier;
           // a style object is assigned to each clone.
           if (vt === "function" && (v as () => unknown).length === 0) {
-            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, hold: -1, value: undefined });
+            specs.push(attrSpec(key, ATTR_REACTIVE));
             continue;
           }
           if (vt !== "object") return null;
-          specs.push({ key, kind: ATTR_STYLE, prop: false, cloned: false, hold: -1, value: undefined });
+          specs.push(attrSpec(key, ATTR_STYLE));
           continue;
         }
         if (vt === "function") {
           const eventProperty = eventAttributeToProperty(key);
           if (eventProperty) {
-            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, hold: -1, value: eventProperty });
+            specs.push(attrSpec(key, ATTR_EVENT, eventProperty));
             continue;
           }
           if (key === "className" && (v as () => unknown).length === 0) {
-            specs.push({ key, kind: ATTR_REACTIVE_CLASSNAME, prop: false, cloned: false, hold: -1, value: undefined });
+            specs.push(attrSpec(key, ATTR_REACTIVE_CLASSNAME));
             continue;
           }
           // A lowercase native handler (`onclick`, from untyped JavaScript) is
@@ -504,20 +521,20 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
             // Camel-cased and not an event: onMount/onDestroy.
             const third = key.charCodeAt(2);
             if (third >= 65 /* A */ && third <= 90 /* Z */) return null;
-            specs.push({ key, kind: ATTR_EVENT, prop: false, cloned: false, hold: -1, value: key });
+            specs.push(attrSpec(key, ATTR_EVENT, key));
             continue;
           }
           // Any other zero-arity function is a reactive attribute. A
           // <select>'s value keeps the normal path, which applies it again
           // once the options are in place.
           if ((v as () => unknown).length === 0 && !(key === "value" && tag === "select")) {
-            specs.push({ key, kind: ATTR_REACTIVE, prop: false, cloned: false, hold: -1, value: undefined });
+            specs.push(attrSpec(key, ATTR_REACTIVE));
             continue;
           }
           return null;
         }
         if (vt === "object") return null;
-        specs.push({ key, kind: key === "value" && tag === "select" ? ATTR_SELECT_VALUE : ATTR_STATIC, prop: false, cloned: false, hold: -1, value: v });
+        specs.push(attrSpec(key, key === "value" && tag === "select" ? ATTR_SELECT_VALUE : ATTR_STATIC, v));
       }
       slots.push(slot(SLOT_ATTRS, specs));
       continue;
@@ -531,7 +548,6 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
 
   let events = false;
   let subtreeEvents = false;
-  let pristine = false;
   let blocks = false;
   let leafCount = 0;
   let lastNode = -1;
@@ -539,6 +555,7 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
   for (let i = 0; i < slots.length; i++) {
     const s = slots[i];
     s.at = produced;
+    s.leaf = leafCount;
     if (s.kind === SLOT_TEXT || s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CHILD) {
       lastNode = i;
       produced++;
@@ -546,23 +563,18 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
     if (s.kind === SLOT_EVENT) events = true;
     else if (s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_CLASS) leafCount += LEAF_STRIDE;
     else if (s.kind === SLOT_WHEN) {
-      // The first row's block must not be cloned into every row: the
-      // skeleton is built from the static slots, which leave it out.
       produced++;
       blocks = true;
-      pristine = true;
     } else if (s.kind === SLOT_CHILD) {
       subtreeEvents ||= s.child!.subtreeEvents;
-      pristine ||= s.child!.pristine;
       blocks ||= s.child!.blocks;
       leafCount += s.child!.leafCount;
     } else if (s.kind === SLOT_ATTRS) {
-      for (let k = 0; k < s.keys!.length; k++) {
-        if (s.keys![k].kind === ATTR_EVENT) events = true;
-        else if (s.keys![k].kind === ATTR_REACTIVE_CLASSNAME) leafCount += LEAF_STRIDE;
-        else if (s.keys![k].kind === ATTR_REACTIVE) {
+      for (const spec of s.keys!) {
+        if (spec.kind === ATTR_EVENT) events = true;
+        else if (spec.kind === ATTR_REACTIVE_CLASSNAME || spec.kind === ATTR_REACTIVE) {
+          spec.at = leafCount;
           leafCount += LEAF_STRIDE;
-          pristine = true;
         }
       }
     }
@@ -571,13 +583,48 @@ export function analyzeFactory(tag: string, mods: readonly unknown[]): TemplateN
   // the other way around): only the normal build applies both in order.
   if (replaces && produced > 0) return null;
   // `tracked` starts conservative; prepareSkeleton() narrows it.
-  return { tag, slots, events, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, held: null, lastNode, leafCount, pristine, blocks, classBase };
+  const node: TemplateNode = { tag, slots, subtreeEvents: events || subtreeEvents, eventProps: null, tracked: events, held: null, lastNode, leafCount, blocks, classBase, inert: false, lastDom: -1 };
+  planDom(node);
+  return node;
+}
+
+/** Sets `inert` and `lastDom` from the node's slots and its children's `inert`. */
+function planDom(node: TemplateNode) {
+  let inert = !node.blocks && node.classBase < 0;
+  let lastDom = -1;
+  const slots = node.slots;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    if (s.kind === SLOT_CHILD) {
+      if (!s.child!.inert) {
+        inert = false;
+        lastDom = i;
+      }
+    } else if (s.kind === SLOT_ATTRS) {
+      for (const spec of s.keys!) {
+        const k = spec.kind;
+        if (k !== ATTR_STATIC && k !== ATTR_NULL && k !== ATTR_FIXED && (k !== ATTR_EVENT || spec.hold < 0)) inert = false;
+      }
+    } else if (s.kind !== SLOT_NULL) {
+      inert = false;
+      if (s.kind === SLOT_TEXT || s.kind === SLOT_REACTIVE_TEXT || s.kind === SLOT_WHEN) lastDom = i;
+    }
+  }
+  node.inert = inert;
+  // A block's content shifts the children after it: no reaching one by index.
+  node.lastDom = node.blocks ? node.lastNode : lastDom;
+}
+
+/** planDom() over a whole subtree, children first. */
+function planDomDeep(node: TemplateNode) {
+  for (const slot of node.slots) if (slot.kind === SLOT_CHILD) planDomDeep(slot.child!);
+  planDom(node);
 }
 
 /**
- * Builds the first row again from its static slots only — no reactive value,
- * no handler — for templates flagged `pristine`. The caller clones it into
- * the skeleton exactly as it would the first row.
+ * Builds the first row from its static slots only — no reactive value, no
+ * handler, no when() block. The caller clones it into the skeleton, so the
+ * skeleton holds exactly what cloneNode() copies.
  */
 export function buildStaticRow(tmpl: TemplateNode, mods: readonly unknown[]): Element {
   const el = document.createElement(tmpl.tag);
@@ -592,9 +639,8 @@ export function buildStaticRow(tmpl: TemplateNode, mods: readonly unknown[]): El
         applyAttributes(el as unknown as ExpandedElement, statics);
         break;
       }
+      // Every row writes its own text.
       case SLOT_TEXT:
-        el.appendChild(document.createTextNode(String(mods[i])));
-        break;
       case SLOT_REACTIVE_TEXT:
         el.appendChild(document.createTextNode(""));
         break;
@@ -631,16 +677,11 @@ function whenEnd(start: Node) {
  * walk follows the slot program straight to the event-carrying elements and
  * skips every subtree without one — instead of a WeakMap probe per node.
  * A when() block's content is built normally and cleaned up the normal way.
- * With the row's `leaves`, a template that keeps its handler elements there
- * (TemplateNode.held) nulls them directly and walks nothing.
+ * Delegated handlers (TemplateNode.held) live in the row's leaves: nothing
+ * to release.
  */
-export function cleanupTemplateRow(tmpl: TemplateNode, el: Element, leaves: RowLeaves | null = null) {
-  if (!tmpl.subtreeEvents && !tmpl.blocks) return;
-  const held = tmpl.held;
-  if (held !== null && leaves !== null) {
-    for (let i = 0, at = tmpl.leafCount; i < held.length; i++, at++) (leaves[at] as Record<string, unknown>)[held[i]] = null;
-    return;
-  }
+export function cleanupTemplateRow(tmpl: TemplateNode, el: Element) {
+  if ((!tmpl.subtreeEvents && !tmpl.blocks) || tmpl.held !== null) return;
   const props = tmpl.eventProps;
   if (props !== null) {
     const target = el as unknown as Record<string, unknown>;
@@ -683,8 +724,7 @@ export function cleanupTemplateRow(tmpl: TemplateNode, el: Element, leaves: RowL
 
 /**
  * One-time skeleton pass: fills each static attr's property-vs-attribute
- * flag and scrubs reactive classNames (the first row may have rendered with
- * row-specific state, e.g. a selected row's "danger" class).
+ * flag and whether clones already carry its value.
  *
  * Returns false when the row cannot be templated after all: a lowercase
  * `on…` key the element has no property for is not an event handler.
@@ -693,23 +733,11 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
   const slots = tmpl.slots;
   let child: Node | null = skeleton.firstChild;
   let tracked = false;
-  if (tmpl.classBase >= 0) {
-    // Back to the first row's static className alone, before the pass below
-    // decides whether clones already carry it.
-    const specs = slots[tmpl.classBase].keys!;
-    for (let k = 0; k < specs.length; k++) {
-      if (specs[k].key === "className") (skeleton as HTMLElement).className = String(specs[k].value);
-    }
-  }
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
     switch (slot.kind) {
       case SLOT_EVENT:
         tracked = true;
-        break;
-      case SLOT_CLASS:
-        // The first row's resolved class; see ATTR_REACTIVE_CLASSNAME below.
-        if (tmpl.classBase < 0) skeleton.removeAttribute("class");
         break;
       case SLOT_ATTRS: {
         const specs = slot.keys!;
@@ -726,27 +754,19 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
             spec.cloned = spec.prop
               ? (skeleton as unknown as Record<string, unknown>)[spec.key] === spec.value
               : skeleton.getAttribute(spec.key) === String(spec.value);
-          } else if (spec.kind === ATTR_REACTIVE_CLASSNAME) {
-            // Drop the attribute rather than assigning "": className = ""
-            // leaves an empty class="" that every clone would copy — per-row
-            // attribute storage and style work the normal build never has.
-            // The reactive resolver is this element's only class source, and
-            // clones only write className when it resolves non-empty.
-            if (tmpl.classBase < 0) skeleton.removeAttribute("class");
-          } else if (spec.kind === ATTR_STYLE) {
-            // Each row assigns its own style object onto a clean element.
-            skeleton.removeAttribute("style");
           }
         }
         break;
       }
+      // A setter in the row (a select's `length`) can leave the skeleton
+      // other children than the slots produce: no template then.
       case SLOT_TEXT:
       case SLOT_REACTIVE_TEXT:
-        child = child && child.nextSibling;
+        if (child === null) return false;
+        child = child.nextSibling;
         break;
       case SLOT_CHILD:
-        if (!child) return true;
-        if (!prepareSkeleton(slot.child!, child as Element)) return false;
+        if (child === null || child.nodeType !== 1 || !prepareSkeleton(slot.child!, child as Element)) return false;
         child = child.nextSibling;
         break;
       // SLOT_NULL: no node produced
@@ -756,28 +776,66 @@ export function prepareSkeleton(tmpl: TemplateNode, skeleton: Element): boolean 
   return true;
 }
 
-/** Collects the handler specs below `node` in patch order; false when one of its elements has tracked listeners. */
-function handlerSpecs(node: TemplateNode, specs: AttrSpec[]): boolean {
+/**
+ * Collects the handler specs below `node` in patch order, each with the
+ * element it is on as a HeldHandler (`at`: where `node` is); false when one
+ * of its elements has tracked listeners.
+ */
+function handlerSpecs(node: TemplateNode, at: HeldHandler, specs: AttrSpec[], owners: TemplateNode[], places: HeldHandler[]): boolean {
   if (node.tracked) return false;
+  const seen: string[] = [];
   for (const slot of node.slots) {
     if (slot.kind === SLOT_CHILD) {
-      if (!handlerSpecs(slot.child!, specs)) return false;
+      const tag = slot.child!.tag;
+      const place = { type: "", tags: [...at.tags, tag], nth: [...at.nth, seen.filter((t) => t === tag).length] };
+      seen.push(tag);
+      if (!handlerSpecs(slot.child!, place, specs, owners, places)) return false;
     } else if (slot.kind === SLOT_ATTRS) {
-      for (const spec of slot.keys!) if (spec.kind === ATTR_EVENT && spec.prop) specs.push(spec);
+      for (const spec of slot.keys!) {
+        if (spec.kind !== ATTR_EVENT || !spec.prop) continue;
+        specs.push(spec);
+        owners.push(node);
+        places.push(at);
+      }
     }
   }
   return true;
 }
 
 /**
- * After prepareSkeleton(): decides whether rows keep their handler elements
- * (see TemplateNode.held). Call before the first openLeaves().
+ * Events the host does not listen for in the rows' place: a wheel or touch
+ * listener there would make scrolling anywhere over the list wait for script
+ * (only the handler's own element did), and a webkit-prefixed property's
+ * event type is not its name.
+ */
+const keepsOwnHandler = (property: string) => /^on(touch|wheel|mousewheel|webkit)/.test(property);
+
+/**
+ * After prepareSkeleton(): decides whether the list delegates its rows'
+ * handlers (see TemplateNode.held). Call before the first openLeaves().
  */
 export function holdHandlers(tmpl: TemplateNode) {
   const specs: AttrSpec[] = [];
-  if (tmpl.blocks || !handlerSpecs(tmpl, specs)) return;
-  for (let i = 0; i < specs.length; i++) specs[i].hold = tmpl.leafCount + i;
-  tmpl.held = specs.map((spec) => spec.value as string);
+  const owners: TemplateNode[] = [];
+  const places: HeldHandler[] = [];
+  if (tmpl.blocks || !handlerSpecs(tmpl, { type: "", tags: [], nth: [] }, specs, owners, places) || specs.length === 0) return;
+  if (specs.some((spec) => keepsOwnHandler(spec.value as string))) return;
+  const held: HeldHandler[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    // `onclick` and `onClick` on one element are one property, the last
+    // write wins: the later handler takes the earlier one's place.
+    let j = 0;
+    while (j < i && (owners[j] !== owners[i] || specs[j].value !== specs[i].value)) j++;
+    if (j < i) {
+      specs[i].hold = specs[j].hold;
+      continue;
+    }
+    specs[i].hold = tmpl.leafCount + held.length;
+    held.push({ type: (specs[i].value as string).slice(2), tags: places[i].tags, nth: places[i].nth });
+  }
+  tmpl.held = held;
+  // Elements that only carry delegated handlers need no DOM access now.
+  planDomDeep(tmpl);
 }
 
 /**
@@ -790,14 +848,6 @@ function baseClassOf(tmpl: TemplateNode, mods: readonly unknown[]) {
   return typeof base === "string" && hasClassTokens(base) ? base : null;
 }
 
-/** The class string of a css()/cx() resolver, as the normal build reads it. */
-function classNameOf(resolver: () => unknown) {
-  return () => {
-    const result = resolver();
-    return isClassNameOnlyObject(result) ? result.className : "";
-  };
-}
-
 /**
  * Gives a clone its merged class and the leaf that keeps it current. The
  * clone carries the row's static className by now (its slot comes first).
@@ -807,43 +857,69 @@ function putMergedClass(
   mods: readonly unknown[],
   el: Element,
   fn: () => unknown,
-  reactive: string,
+  reactive: string | null,
   leaves: RowLeaves,
+  at: number,
 ) {
   const base = baseClassOf(tmpl, mods);
   if (base === null) return false;
-  const merged = mergedClassName(base, reactive);
+  const merged = mergedClassName(base, reactive ?? "");
   if (merged !== base) (el as HTMLElement).className = merged;
-  putLeaf(leaves, base, el, fn, reactive);
+  putLeaf(leaves, at, base, el, fn, reactive);
   return true;
 }
 
 /**
- * The first row's version: its merged class is in place, so only the record
- * the normal build registered (either form registers one) is taken over.
+ * For an inert child: false when the row gives it the skeleton's values (its
+ * clone needs no patching), true when one differs, null on a shape mismatch.
+ * Its delegated handlers go to the row's leaves either way.
  */
-function adoptMergedClass(
-  tmpl: TemplateNode,
-  mods: readonly unknown[],
-  el: Element,
-  registered: readonly AttributeResolverRecord[] | undefined,
-  leaves: RowLeaves,
-) {
-  const base = baseClassOf(tmpl, mods);
-  const record = registered?.find((r) => r.key === "className");
-  if (base === null || !record) return false;
-  cleanupReactiveElement(el);
-  // A value the record did not cache is written again by the first flush.
-  const last = record.lastValue;
-  putLeaf(leaves, base, el, record.resolver, typeof last === "object" && last !== null ? null : last ? String(last) : "");
-  return true;
+function inertDiffers(tmpl: TemplateNode, mods: readonly unknown[], leaves: RowLeaves): boolean | null {
+  const slots = tmpl.slots;
+  if (mods.length !== slots.length) return null;
+  let differs = false;
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const mod = mods[i];
+    if (slot.kind === SLOT_NULL) {
+      if (mod != null) return null;
+    } else if (slot.kind === SLOT_CHILD) {
+      const childMods = getFactoryMods(mod);
+      if (childMods === undefined || getFactoryTag(mod) !== slot.child!.tag) return null;
+      const child = inertDiffers(slot.child!, childMods, leaves);
+      if (child === null) return null;
+      differs ||= child;
+    } else {
+      if (mod == null || typeof mod !== "object") return null;
+      const attrs = mod as Record<string, unknown>;
+      const specs = slot.keys!;
+      let attrCount = 0;
+      for (const _k in attrs) attrCount++;
+      if (attrCount !== specs.length) return null;
+      for (let k = 0; k < specs.length; k++) {
+        const spec = specs[k];
+        const v = attrs[spec.key];
+        if (spec.kind === ATTR_NULL) {
+          if (v != null || !(spec.key in attrs)) return null;
+        } else if (spec.kind === ATTR_FIXED) {
+          if (v !== spec.value) return null;
+        } else if (spec.kind === ATTR_EVENT) {
+          if (typeof v !== "function") return null;
+          leaves[spec.hold] = v;
+        } else {
+          if (v == null || typeof v === "object" || typeof v === "function") return null;
+          if (v !== spec.value || !spec.cloned) differs = true;
+        }
+      }
+    }
+  }
+  return differs;
 }
 
 /**
  * Patches a skeleton clone from a fresh factory tree. Returns false on any
  * shape mismatch — the caller then rebuilds the row through the normal path
- * (a partially patched clone is safe to abandon: its reactive registrations
- * are weak and disconnected, so the next update() sweeps them).
+ * (a partially patched clone is safe to abandon: it registered nothing).
  */
 export function instantiateTemplate(
   tmpl: TemplateNode,
@@ -852,10 +928,12 @@ export function instantiateTemplate(
   leaves: RowLeaves,
   /** The index the normal build would call this element's factory with (the row's index, for the root). */
   index: number,
+  /** Where this element's leaves start in `leaves`. */
+  base: number,
 ) {
   const slots = tmpl.slots;
   if (mods.length !== slots.length) return false;
-  const lastNode = tmpl.lastNode;
+  const lastNode = tmpl.lastDom;
   let child: Node | null = lastNode < 0 ? null : el.firstChild;
   let selectValue: unknown;
 
@@ -876,11 +954,19 @@ export function instantiateTemplate(
           const v = attrs[spec.key];
           switch (spec.kind) {
             case ATTR_STATIC: {
-              if (v == null || typeof v === "object" || typeof v === "function") return false;
+              // The common case first: the clone already holds this value
+              // (spec.value is a primitive, so equality settles the type).
               if (v === spec.value && spec.cloned) break;
+              if (v == null || typeof v === "object" || typeof v === "function") return false;
+              // The normal build writes no class for an empty className.
+              if (v === "" && spec.key === "className") {
+                el.removeAttribute("class");
+                break;
+              }
               if (spec.prop) {
                 const target = el as unknown as Record<string, unknown>;
-                if (target[spec.key] !== v) {
+                // A cloned value differs from v: no need to read it back.
+                if (spec.cloned || target[spec.key] !== v) {
                   // A setter may refuse the value; the normal build then
                   // writes the attribute (setAttributeValue()).
                   try {
@@ -891,13 +977,18 @@ export function instantiateTemplate(
                 }
               } else {
                 const s = String(v);
-                if (el.getAttribute(spec.key) !== s) el.setAttribute(spec.key, s);
+                if (spec.cloned || el.getAttribute(spec.key) !== s) el.setAttribute(spec.key, s);
               }
               break;
             }
             case ATTR_INPUT_VALUE: {
               if (v == null || typeof v === "object" || typeof v === "function") return false;
-              (el as HTMLInputElement).value = v as string;
+              // A file input takes only "" as its value: the attribute, as the normal build.
+              try {
+                (el as HTMLInputElement).value = v as string;
+              } catch {
+                el.setAttribute("value", String(v));
+              }
               break;
             }
             case ATTR_SELECT_VALUE: {
@@ -913,34 +1004,35 @@ export function instantiateTemplate(
             case ATTR_EVENT: {
               if (typeof v !== "function") return false;
               const eventProperty = spec.value as string;
+              // Delegated: the list's host listener finds it in the leaves.
+              if (spec.hold >= 0) leaves[spec.hold] = v;
               // Fresh clone, known property: a plain assignment, with no
-              // listener record. Cleanup nulls it through the element kept
-              // in the row's leaves, or by walking the slot program.
-              if (spec.prop) {
-                (el as unknown as Record<string, unknown>)[eventProperty] = v;
-                if (spec.hold >= 0) leaves[spec.hold] = el;
-              } else setEventAttribute(el as HTMLElement, eventProperty, v as EventListener);
+              // listener record. Cleanup nulls it by walking the slot program.
+              else if (spec.prop) (el as unknown as Record<string, unknown>)[eventProperty] = v;
+              else setEventAttribute(el as HTMLElement, eventProperty, v as EventListener);
               break;
             }
             case ATTR_REACTIVE_CLASSNAME: {
               if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
-              // Single-source reactive className (analysis bails on mixed
-              // static+reactive), and the skeleton is scrubbed to "" — so a
-              // plain className assignment is exact, no merge needed.
+              // The skeleton carries no class but the static one it merges
+              // with (classBase), so a plain assignment is exact otherwise.
               const fn = v as () => unknown;
-              let resolved: unknown;
+              // A resolver that throws writes nothing now; null never equals
+              // a class, so the first flush writes it, as the normal build does.
+              let s: string | null;
               try {
-                resolved = fn();
-              } catch {
-                return false;
+                const resolved = fn();
+                s = resolved ? String(resolved) : "";
+              } catch (e) {
+                logError("Failed to update reactive attribute: className", e);
+                s = null;
               }
-              const s = resolved ? String(resolved) : "";
               if (tmpl.classBase >= 0) {
-                if (!putMergedClass(tmpl, mods, el, fn, s, leaves)) return false;
+                if (!putMergedClass(tmpl, mods, el, fn, s, leaves, base + spec.at)) return false;
                 break;
               }
               if (s) (el as HTMLElement).className = s;
-              putLeaf(leaves, LEAF_CLASSNAME, el, fn, s);
+              putLeaf(leaves, base + spec.at, LEAF_CLASSNAME, el, fn, s);
               break;
             }
             case ATTR_REACTIVE: {
@@ -951,7 +1043,7 @@ export function instantiateTemplate(
               updateAttributeRecord(el, record);
               // An <input> value that wrote nothing (null, or its resolver threw).
               if (spec.key === "value" && tmpl.tag === "input" && (record.lastValue == null || typeof record.lastValue === "object") && !keepsSkeletonValue(slots, mods)) return false;
-              putLeaf(leaves, LEAF_ATTR, el, record, "");
+              putLeaf(leaves, base + spec.at, LEAF_ATTR, el, record, "");
               break;
             }
             case ATTR_STYLE: {
@@ -972,17 +1064,18 @@ export function instantiateTemplate(
       }
 
       case SLOT_TEXT: {
-        if (mod == null || typeof mod === "object" || typeof mod === "function") return false;
-        if (!child) return false;
-        (child as Text).nodeValue = String(mod);
-        if (i < lastNode) child = child.nextSibling;
+        // The DOM converts a number itself, which keeps the ids of a list out
+        // of V8's number-to-string cache. Symbols and bigints build normally.
+        const type = typeof mod;
+        if (type !== "string" && type !== "number" && type !== "boolean") return false;
+        (child as Text).nodeValue = mod as string;
+        if (i < lastNode) child = child!.nextSibling;
         break;
       }
 
       case SLOT_REACTIVE_TEXT: {
+        // A factory has length 1: this is a resolver.
         if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
-        if (getFactoryMods(mod) !== undefined) return false;
-        if (!child) return false;
         let v: unknown;
         try {
           v = (mod as () => unknown)();
@@ -990,10 +1083,10 @@ export function instantiateTemplate(
           return false;
         }
         if (v != null && (typeof v === "object" || typeof v === "function")) return false;
-        const s = toText(v);
+        const s = v == null ? "" : String(v);
         const textNode = child as Text;
         textNode.nodeValue = s;
-        putLeaf(leaves, LEAF_TEXT, textNode, mod, s);
+        putLeaf(leaves, base + slot.leaf, LEAF_TEXT, textNode, mod, s);
         if (i < lastNode) child = textNode.nextSibling;
         break;
       }
@@ -1002,24 +1095,33 @@ export function instantiateTemplate(
         const childMods = getFactoryMods(mod);
         if (childMods === undefined) return false;
         if (getFactoryTag(mod) !== slot.child!.tag) return false;
-        if (!child) return false;
-        if (!instantiateTemplate(slot.child!, childMods, child as Element, leaves, index + slot.at)) return false;
-        if (i < lastNode) child = child.nextSibling;
+        if (slot.child!.inert) {
+          const differs = inertDiffers(slot.child!, childMods, leaves);
+          if (differs === null) return false;
+          if (differs) {
+            // Rare. Past the last slot the pass steps to, reached by index.
+            let node = child;
+            if (i > lastNode) {
+              node = el.firstChild;
+              for (let n = 0; n < slot.at && node !== null; n++) node = node.nextSibling;
+            }
+            if (node === null || !instantiateTemplate(slot.child!, childMods, node as Element, leaves, index + slot.at, base + slot.leaf)) return false;
+          }
+        } else if (!instantiateTemplate(slot.child!, childMods, child as Element, leaves, index + slot.at, base + slot.leaf)) return false;
+        if (i < lastNode) child = child!.nextSibling;
         break;
       }
 
       case SLOT_WHEN: {
         // The row's own block, rendered ahead of the next templated child.
         // A throw leaves like the normal build's would.
-        const builder = getWhenBuilder(mod);
-        if (!builder?.producesNodes()) return false;
-        builder.render(el as unknown as ExpandedElement, index + slot.at, i < lastNode ? child : null);
+        if (!isWhen(mod) || !whenProducesNodes(mod)) return false;
+        renderWhen(mod, el as unknown as ExpandedElement, index + slot.at, i < lastNode ? child : null);
         break;
       }
 
       case SLOT_CLASS: {
         if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
-        if (getFactoryMods(mod) !== undefined) return false;
         let v: unknown;
         try {
           v = (mod as () => unknown)();
@@ -1030,11 +1132,11 @@ export function instantiateTemplate(
         if (!isClassNameOnlyObject(v)) return false;
         const s = v.className;
         if (tmpl.classBase >= 0) {
-          if (!putMergedClass(tmpl, mods, el, classNameOf(mod as () => unknown), s, leaves)) return false;
+          if (!putMergedClass(tmpl, mods, el, classNameOf(mod as () => unknown), s, leaves, base + slot.leaf)) return false;
           break;
         }
         if (s) (el as HTMLElement).className = s;
-        putLeaf(leaves, LEAF_CLASS_OBJECT, el, mod, s);
+        putLeaf(leaves, base + slot.leaf, LEAF_CLASS_OBJECT, el, mod, s);
         break;
       }
 
@@ -1058,154 +1160,32 @@ export function instantiateTemplate(
 }
 
 /**
- * Converts the normally-built first row of a compatible template into the same
- * record-owned dynamic leaf representation used by skeleton clones.
- *
- * The normal builder has already registered reactive text/className leaves in
- * the global registries. Template rows have a tighter lifetime through their
- * list record, so unregister those first-row leaves and let updateListRuntimes()
- * flush them with the rest of the templated rows.
- */
-export function adoptTemplateLeaves(
-  tmpl: TemplateNode,
-  mods: readonly unknown[],
-  el: Element,
-  leaves: RowLeaves,
-) {
-  const slots = tmpl.slots;
-  if (mods.length !== slots.length) return false;
-  let child: Node | null = el.firstChild;
-  // Read before the first cleanupReactiveElement() below drops it.
-  const registered = reactiveElementsByNode.get(el)?.attributeResolvers;
-
-  for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
-    const mod = mods[i];
-
-    switch (slot.kind) {
-      case SLOT_ATTRS: {
-        if (mod == null || typeof mod !== "object") return false;
-        const attrs = mod as Record<string, unknown>;
-        const specs = slot.keys!;
-        let attrCount = 0;
-        for (const _k in attrs) attrCount++;
-        if (attrCount !== specs.length) return false;
-        // By key, like instantiateTemplate(): specs are not always in key order.
-        for (let k = 0; k < specs.length; k++) {
-          const spec = specs[k];
-          const key = spec.key;
-          if (!(key in attrs)) return false;
-          const v = attrs[key];
-          if (spec.kind === ATTR_REACTIVE_CLASSNAME) {
-            if (typeof v !== "function" || (v as () => unknown).length !== 0) return false;
-            if (tmpl.classBase >= 0) {
-              if (!adoptMergedClass(tmpl, mods, el, registered, leaves)) return false;
-              continue;
-            }
-            cleanupReactiveElement(el);
-            putLeaf(leaves, LEAF_CLASSNAME, el, v, (el as HTMLElement).className);
-          } else if (spec.kind === ATTR_REACTIVE) {
-            // Take over the record the normal build registered: it already
-            // holds the value it applied.
-            const record = registered?.find((r) => r.key === key);
-            if (!record) return false;
-            cleanupReactiveElement(el);
-            putLeaf(leaves, LEAF_ATTR, el, record, "");
-          } else if (spec.kind === ATTR_EVENT && spec.hold >= 0) {
-            leaves[spec.hold] = el;
-          }
-        }
-        break;
-      }
-
-      case SLOT_TEXT:
-        if (!child) return false;
-        child = child.nextSibling;
-        break;
-
-      case SLOT_REACTIVE_TEXT: {
-        if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
-        if (!child || child.nodeType !== 3) return false;
-        const textNode = child as Text;
-        cleanupReactiveTextNode(textNode);
-        putLeaf(leaves, LEAF_TEXT, textNode, mod, textNode.nodeValue ?? "");
-        child = textNode.nextSibling;
-        break;
-      }
-
-      case SLOT_CHILD: {
-        const childMods = getFactoryMods(mod);
-        if (childMods === undefined) return false;
-        if (getFactoryTag(mod) !== slot.child!.tag) return false;
-        if (!child) return false;
-        if (!adoptTemplateLeaves(slot.child!, childMods, child as Element, leaves)) return false;
-        child = child.nextSibling;
-        break;
-      }
-
-      case SLOT_WHEN: {
-        // Built and registered by the normal build: only stepped over.
-        const end = child && isWhenStart(child) ? whenEnd(child) : null;
-        if (end === null) return false;
-        child = end.nextSibling;
-        break;
-      }
-
-      case SLOT_CLASS:
-        if (typeof mod !== "function" || (mod as () => unknown).length !== 0) return false;
-        if (tmpl.classBase >= 0) {
-          if (!adoptMergedClass(tmpl, mods, el, registered, leaves)) return false;
-          break;
-        }
-        cleanupReactiveElement(el);
-        putLeaf(leaves, LEAF_CLASS_OBJECT, el, mod, (el as HTMLElement).className);
-        break;
-
-      case SLOT_NULL:
-        if (mod != null) return false;
-        break;
-
-      case SLOT_EVENT:
-        // The normal build already attached this listener; nothing to adopt.
-        if (!isEventModifier(mod)) return false;
-        break;
-    }
-  }
-  return true;
-}
-
-/**
  * Flushes a template row's dynamic leaves: re-evaluates each resolver and
- * writes the DOM only on change. Resolver errors leave the previous value in
- * place (matching the notify passes' error tolerance).
+ * writes the DOM only on change. A throwing resolver is logged as the notify
+ * passes log it, and its leaf keeps the previous value (a normally built text
+ * node shows "" instead).
  */
 export function flushRowLeaves(leaves: RowLeaves, count: number) {
   for (let i = 0; i < count; i += LEAF_STRIDE) {
-    if (leaves[i] === LEAF_ATTR) {
+    const kind = leaves[i];
+    if (kind === LEAF_ATTR) {
       updateAttributeRecord(leaves[i + 1] as Element, leaves[i + 2] as AttributeResolverRecord);
       continue;
     }
-    let v: unknown;
+    // Same mapping as the normal build's resolvers for each form, in the
+    // same try: a value whose String() throws is a resolver failing too.
+    let s: string;
     try {
-      v = (leaves[i + 2] as () => unknown)();
-    } catch {
+      const v = (leaves[i + 2] as () => unknown)();
+      s = kind === LEAF_TEXT ? toText(v) : kind === LEAF_CLASS_OBJECT ? (isClassNameOnlyObject(v) ? v.className : "") : v ? String(v) : "";
+    } catch (error) {
+      logError(kind === LEAF_TEXT ? "Failed to update reactive text node" : "Failed to update reactive attribute: className", error);
       continue;
     }
-    if (leaves[i] === LEAF_TEXT) {
-      const s = toText(v);
-      if (s !== leaves[i + 3]) {
-        (leaves[i + 1] as Text).nodeValue = s;
-        leaves[i + 3] = s;
-      }
-    } else {
-      // Same mapping as the normal build's resolvers for each form. A string
-      // kind is the row's static className, merged in on every write.
-      const kind = leaves[i];
-      const s = kind === LEAF_CLASS_OBJECT ? (isClassNameOnlyObject(v) ? v.className : "") : v ? String(v) : "";
-      if (s !== leaves[i + 3]) {
-        (leaves[i + 1] as HTMLElement).className = typeof kind === "string" ? mergedClassName(kind, s) : s;
-        leaves[i + 3] = s;
-      }
-    }
+    if (s === leaves[i + 3]) continue;
+    // A string kind is the row's static className, merged in on every write.
+    if (kind === LEAF_TEXT) (leaves[i + 1] as Text).nodeValue = s;
+    else (leaves[i + 1] as HTMLElement).className = typeof kind === "string" ? mergedClassName(kind, s) : s;
+    leaves[i + 3] = s;
   }
 }

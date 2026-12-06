@@ -6,9 +6,10 @@ import { render, hydrate, forceUpdate } from "../../src/render";
 import "../../src";
 
 /**
- * update() is what drains the pending queues and sweeps the global sets. An
- * app driven only by render()/forceUpdate() never calls it, so registration
- * itself drops collected refs once a queue doubles.
+ * A bare update()'s passes prune the global sets as they go. An app driven
+ * only by render()/forceUpdate(), or only by update(id), never runs them, so
+ * registration itself drops collected refs once a set (or, with scope roots,
+ * a pending queue) doubles.
  *
  * Bounds here are loose on purpose (a multiple of the live count, far below
  * the number of nodes that went by): which husks a given GC run reclaims is
@@ -48,9 +49,9 @@ describe("registries without update() — real GC", () => {
       churn(PER_ROUND);
       await collectGarbage();
     }
-    churn(1); // one more registration, so a queue past its threshold compacts
+    churn(1); // one more registration, so a set past its threshold is swept
     const total = ROUNDS * PER_ROUND;
-    // Unswept, each set would hold all 6000; compaction keeps about two rounds.
+    // Unswept, each set would hold all 6000; the sweeps keep about two rounds.
     expect(all[ELEMENT_KIND].size - before[0]).toBeLessThan(total / 3);
     expect(all[TEXT_KIND].size - before[1]).toBeLessThan(total / 3);
     expect(all[WHEN_KIND].size - before[2]).toBeLessThan(total / 3);
@@ -96,6 +97,24 @@ describe("registries without update() — real GC", () => {
     expect(all[ELEMENT_KIND].size - before[0]).toBeLessThanOrEqual(0);
     expect(all[TEXT_KIND].size - before[1]).toBeLessThanOrEqual(0);
     host.remove();
+  }, 60_000);
+
+  itGc("apps that only call update(id) keep the global sets bounded too", async () => {
+    const root = render(div(scope("scoped-only"))) as unknown as HTMLElement;
+    const before = [all[ELEMENT_KIND].size, all[TEXT_KIND].size, all[WHEN_KIND].size];
+    const ROUNDS = 10;
+    const PER_ROUND = 400;
+    for (let round = 0; round < ROUNDS; round++) {
+      churn(PER_ROUND);
+      await collectGarbage();
+      update("scoped-only"); // scoped passes never visit the churned nodes
+    }
+    churn(1);
+    const total = ROUNDS * PER_ROUND;
+    expect(all[ELEMENT_KIND].size - before[0]).toBeLessThan(total / 3);
+    expect(all[TEXT_KIND].size - before[1]).toBeLessThan(total / 3);
+    expect(all[WHEN_KIND].size - before[2]).toBeLessThan(total / 3);
+    root.remove();
   }, 60_000);
 });
 

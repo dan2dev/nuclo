@@ -3,8 +3,8 @@
 /**
  * Targets uncovered branches in src/list/runtime.ts by driving sync() with
  * hand-built runtimes:
- *  - line 9:      arraysEqual identity fast path (same array reference)
- *  - lines 108/217: bulkClearRecords bails when markers are not children of
+ *  - unchanged() fast path against the kept items snapshot
+ *  - clearRecords bails when markers are not children of
  *                 the resolved parent → per-record removal fallback
  *  - lines 314-315: keyed diff with zero reuse falls back to per-record
  *                 removal when bulk clear is not possible
@@ -83,7 +83,7 @@ describe("sync() — hand-built runtimes", () => {
 
   it("clears per-record when the start marker is detached (bulk clear impossible)", () => {
     // Markers never inserted into the host → parent falls back to host and
-    // bulkClearRecords returns false.
+    // clearRecords removes row by row.
     const start = document.createComment("list-start-0");
     const end = document.createComment("list-end");
 
@@ -104,7 +104,7 @@ describe("sync() — hand-built runtimes", () => {
 
     expect(host.querySelectorAll("li").length).toBe(0);
     expect(runtime.records).toEqual([]);
-    expect(runtime.lastSyncedItems).toEqual([]);
+    expect(runtime.lastSyncedItems).toBeNull();
   });
 
   it("keyed diff with zero reuse removes stale rows per-record when bulk clear is impossible", () => {

@@ -2,7 +2,7 @@
 /** @vitest-environment jsdom */
 /**
  * Own file: these depend on no scope() having run yet in the module. Until
- * the first root exists the index drops what update() drains; a root applied
+ * the first root exists nothing is queued for the index; a root applied
  * afterwards to an element already in the document must still adopt the
  * members below it.
  */

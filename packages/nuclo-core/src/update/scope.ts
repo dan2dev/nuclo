@@ -7,12 +7,13 @@
  * `root.contains(node)`: with N scoped components each refreshing itself
  * per frame that is O(N²) per frame. Instead every registry (list markers,
  * when markers, reactive elements, reactive text nodes) is a *kind* here:
- * the global iteration set of each kind lives in `all`, and every member
- * also goes through `pending`. The next update() drains `pending`, walking
- * each new node's ancestors once and adding it to the member set of every
- * scope root above it — nested roots included, so update("outer") reaches
- * what update("inner") does. A scoped update then iterates only the member
- * sets of its roots.
+ * the global iteration set of each kind lives in `all`, and once a scope
+ * root exists every new member also goes through `pending`. The next
+ * update() drains `pending`, walking each new node's ancestors once and
+ * adding it to the member set of every scope root above it — nested roots
+ * included, so update("outer") reaches what update("inner") does. A scoped
+ * update then iterates only the member sets of its roots. The first root
+ * indexes everything registered before it in one go.
  *
  * Membership is computed from the DOM when the node is first seen by an
  * update(), not at registration: nuclo builds subtrees detached and attaches
@@ -24,6 +25,7 @@
  * collected member is swept amortized O(1) on insert, and the passes drop
  * disconnected members as they go.
  */
+import { CLASS_BLIND } from "../element/factory-meta";
 import { isBrowser } from "../shared/environment";
 import { isSerializing } from "../shared/serializing";
 
@@ -39,24 +41,48 @@ export const ELEMENT_KIND = 2;
 export const TEXT_KIND = 3;
 const KINDS = 4;
 
-type Members = Set<WeakRef<Node>>[];
+/** Sweep a set of dead refs once it grows past this; doubles with the live size. */
+const MIN_SWEEP = 64;
 
 /** Global iteration set per kind — the registries' sets. */
-export const all: Members = [new Set(), new Set(), new Set(), new Set()];
+export const all: Set<WeakRef<Node>>[] = [new Set(), new Set(), new Set(), new Set()];
+/** Size at which track() next sweeps all[kind]. */
+const sweepAllAt = [MIN_SWEEP, MIN_SWEEP, MIN_SWEEP, MIN_SWEEP];
 /** Members registered since the last update(), per kind, not yet indexed. */
 const pending: WeakRef<Node>[][] = [[], [], [], []];
+/** Queue length at which track() compacts pending[kind]; doubles with what survives. */
+const compactAt = [MIN_SWEEP, MIN_SWEEP, MIN_SWEEP, MIN_SWEEP];
+/** A root's member set per kind, each created with its first member. */
+type Members = (Set<WeakRef<Node>> | undefined)[];
 let membersByRoot = new WeakMap<Element, Members>();
-/** No scope() ever ran: pending is dropped instead of indexed. */
-let hasRoots = false;
-/** A scope() ran on an element already in the document, whose descendants may already be indexed. */
+/** Some scope() root exists. Until then nothing is queued and update() indexes nothing. */
+export let hasRoots = false;
+/** The next indexPending() rebuilds the index from the global sets. */
 let reindex = false;
+/** A region() or into() was registered: update() prunes the region registry from then on. */
+export let regionsInUse = false;
+
+/** Called by the region runtime as it registers a region or a view. */
+export function useRegions() {
+  regionsInUse = true;
+}
 
 const EMPTY: Set<WeakRef<Node>> = new Set();
 
-/** Registers a member: in its kind's global set now, indexed by the next update(). */
+/**
+ * Registers a member: in its kind's global set now, indexed by the next
+ * update() once a scope root exists.
+ *
+ * update()'s passes prune the global sets as they go. An app driven by
+ * render()/forceUpdate() alone never runs them, and would keep a dead
+ * WeakRef for every node it ever registered — so registration drops the
+ * collected ones itself, at amortized O(1) per track(). The same goes for
+ * the pending queues of an app with scope roots that never calls update().
+ */
 export function track(kind: number, ref: WeakRef<Node>) {
-  all[kind].add(ref);
-  if (pending[kind].push(ref) >= compactAt[kind]) compactPending(kind);
+  const set = all[kind];
+  if (set.add(ref).size >= sweepAllAt[kind]) sweepAllAt[kind] = sweepCollected(set);
+  if (hasRoots && pending[kind].push(ref) >= compactAt[kind]) compactPending(kind);
 }
 
 /** The members of `kind` under `root` (empty if none were indexed). */
@@ -99,14 +125,13 @@ function indexMember(kind: number, ref: WeakRef<Node>) {
   for (let i = 0; i < roots.length; i++) {
     const root = roots[i];
     let members = membersByRoot.get(root);
-    if (!members) membersByRoot.set(root, members = [new Set(), new Set(), new Set(), new Set()]);
-    const set = members[kind];
-    set.add(ref);
-    if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepCollected(set);
+    if (!members) membersByRoot.set(root, members = [undefined, undefined, undefined, undefined]);
+    const set = members[kind] ??= new Set();
+    if (set.add(ref).size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepAt.set(set, sweepCollected(set));
   }
 }
 
-/** Indexes everything registered since the last update(). Called by update() before its passes. */
+/** Indexes everything registered since the last update(). Called by update() before its passes once a root exists. */
 export function indexPending() {
   if (reindex) {
     reindex = false;
@@ -122,20 +147,11 @@ export function indexPending() {
   for (let k = 0; k < KINDS; k++) {
     const queue = pending[k];
     if (queue.length === 0) continue;
-    if (hasRoots) {
-      rootsMemo ??= new Map();
-      for (let i = 0; i < queue.length; i++) indexMember(k, queue[i]);
-    }
+    rootsMemo ??= new Map();
+    for (let i = 0; i < queue.length; i++) indexMember(k, queue[i]);
     queue.length = 0;
   }
   rootsMemo = null;
-  // A scoped pass only prunes its roots' members: without this, an app that
-  // never calls a bare update() keeps a dead ref in the global sets for every
-  // node removed behind nuclo's back.
-  for (let k = 0; k < KINDS; k++) {
-    const set = all[k];
-    if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepCollected(set);
-  }
 }
 
 type ScopeId = string;
@@ -176,27 +192,24 @@ function normalizeScopeIds(ids: readonly string[]): ScopeId[] {
   return normalized;
 }
 
-/** Ids each root is already registered under: O(1) dedup instead of a set scan. */
-const idsByRoot = new WeakMap<Element, Set<ScopeId>>();
-/** Sweep a set of dead refs once it grows past this; doubles with the live size. */
+/**
+ * Ids each root is registered under: dedup without scanning the id's roots.
+ * An array, not a Set: a root almost always has a single id.
+ */
+const idsByRoot = new WeakMap<Element, ScopeId[]>();
+/** When to sweep each member or root set next (see sweepCollected()). */
 const sweepAt = new WeakMap<Set<WeakRef<object>>, number>();
-const MIN_SWEEP = 64;
-
-/** Drops collected refs at amortized O(1) per add. Detached ones are kept. */
-function sweepCollected(set: Set<WeakRef<object>>) {
-  for (const ref of set) if (ref.deref() === undefined) set.delete(ref);
-  sweepAt.set(set, Math.max(MIN_SWEEP, set.size * 2));
-}
-
-/** Queue length at which track() compacts pending[kind]; doubles with what survives. */
-const compactAt = [MIN_SWEEP, MIN_SWEEP, MIN_SWEEP, MIN_SWEEP];
 
 /**
- * Only update() drains `pending` and sweeps the global sets. An app driven by
- * render()/forceUpdate() alone never calls it, and would keep a dead WeakRef
- * in both for every node it ever registered — so registration drops the
- * collected ones itself, at amortized O(1) per track().
+ * Drops collected refs at amortized O(1) per add. Detached ones are kept.
+ * Returns the size at which to sweep again: double what is left.
  */
+function sweepCollected(set: Set<WeakRef<object>>) {
+  for (const ref of set) if (ref.deref() === undefined) set.delete(ref);
+  return Math.max(MIN_SWEEP, set.size * 2);
+}
+
+/** track()'s compaction of a pending queue an update() has not drained. */
 function compactPending(kind: number) {
   const queue = pending[kind];
   let kept = 0;
@@ -205,20 +218,20 @@ function compactPending(kind: number) {
   }
   queue.length = kept;
   compactAt[kind] = Math.max(MIN_SWEEP, kept * 2);
-  const set = all[kind];
-  if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepCollected(set);
 }
 
 function addScopeRoot(id: ScopeId, el: Element) {
-  let ids = idsByRoot.get(el);
-  if (!ids) idsByRoot.set(el, ids = new Set());
-  // Re-registration (forceUpdate() reclaim) must not grow the set.
-  if (ids.has(id)) return;
-  ids.add(id);
+  const ids = idsByRoot.get(el);
+  // Re-registration (forceUpdate() reclaim) must not add the root again.
+  if (ids?.includes(id)) return;
+  if (ids) ids.push(id);
+  else idsByRoot.set(el, [id]);
+  // The first root: nothing registered before it was queued, so the next
+  // update() indexes everything. A root already in the document (hydration,
+  // or scope() applied by hand) may have descendants the index already filed
+  // elsewhere.
+  if (!hasRoots || el.isConnected) reindex = true;
   hasRoots = true;
-  // A root that is already in the document (hydration, or scope() applied by
-  // hand) may have descendants the index already filed elsewhere.
-  if (el.isConnected) reindex = true;
 
   let set = scopeRootsById.get(id);
   if (!set) scopeRootsById.set(id, set = new Set());
@@ -230,7 +243,7 @@ function addScopeRoot(id: ScopeId, el: Element) {
   // so list rows scoped with scope("row") would grow the set forever. Detached
   // roots are kept: they are legitimately unattached while their tree is still
   // being built.
-  if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepCollected(set);
+  if (set.size >= (sweepAt.get(set) ?? MIN_SWEEP)) sweepAt.set(set, sweepCollected(set));
 }
 
 export function getScopeRoots(ids: readonly string[]): Element[] {
@@ -249,7 +262,8 @@ export function getScopeRoots(ids: readonly string[]): Element[] {
       if (el === undefined) set.delete(ref);
       else if (!el.isConnected) {
         set.delete(ref);
-        idsByRoot.get(el)?.delete(id); // let scope() re-register it if it comes back
+        // Let scope() re-register it if it comes back.
+        idsByRoot.set(el, idsByRoot.get(el)?.filter((other) => other !== id) ?? []);
       } else roots.add(el);
     }
 
@@ -274,9 +288,13 @@ export function scope<TTagName extends ElementTagName = ElementTagName>(
 ): NodeModFn<TTagName> {
   const scopeIds = normalizeScopeIds(ids);
 
-  return function(parent: ExpandedElement<TTagName>) {
+  const modifier = function(parent: ExpandedElement<TTagName>) {
     if (!isBrowser || isSerializing()) return;
     if (!(parent instanceof Element)) return;
     for (const id of scopeIds) addScopeRoot(id, parent);
   };
+  // Never reads or writes the host's class: a claimed host's stale class
+  // need not be settled before it runs (see applyNodeModifier()).
+  (modifier as { [CLASS_BLIND]?: 1 })[CLASS_BLIND] = 1;
+  return modifier;
 }

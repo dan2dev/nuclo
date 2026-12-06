@@ -9,12 +9,6 @@ export interface ListItemRecord<TItem, TTagName extends ElementTagName = Element
    * list runtime. Null for rows built through the normal path.
    */
   dyn: RowLeaves | null;
-  /**
-   * Internal updateListRuntimes() epoch in which this record's dynamic leaves
-   * were initialized. Fresh template rows already hold current values, so that
-   * same update pass can skip re-flushing them.
-   */
-  dynCreatedAt: number | undefined;
 }
 
 export interface ListRuntime<TItem, TTagName extends ElementTagName = ElementTagName> {
@@ -24,7 +18,12 @@ export interface ListRuntime<TItem, TTagName extends ElementTagName = ElementTag
   endMarker: Comment;
   records: ListItemRecord<TItem, TTagName>[];
   host: ExpandedElement<TTagName>;
-  lastSyncedItems: readonly TItem[];
+  /**
+   * The items of the last sync, kept only while they differ from the records'
+   * own (a render returned no row for some item). Null: the records are the
+   * snapshot.
+   */
+  lastSyncedItems: readonly TItem[] | null;
   /**
    * Row-template state: undefined = not analyzed yet, null = unsupported
    * shape (build rows normally forever), object = clone-and-patch active.
@@ -36,19 +35,17 @@ export interface ListRuntime<TItem, TTagName extends ElementTagName = ElementTag
    * it (`dyn !== null`) are still cleaned up by it when they leave.
    */
   rowShape: TemplateNode | null;
-  /**
-   * Dynamic leaves of the most recent template-built row, for the record
-   * creation sites to attach to the new record. Null when the row was built
-   * through the normal path.
-   */
-  lastRenderLeaves: RowLeaves | null;
-  /**
-   * Set only while updateListRuntimes() is syncing this runtime.
-   */
-  currentFlushEpoch: number | undefined;
-  /**
-   * Internal updateListRuntimes() epoch in which every current record was
-   * freshly initialized.
-   */
-  allRecordsCreatedAt: number | undefined;
+  /** The rows' handlers (TemplateNode.held) run from the host's listener (see delegate()). */
+  delegate: boolean;
+  /** Delegated events whose handlers wait for them on row elements (see dispatchRow()). */
+  waiting: Waiting[] | null;
+  /** Index of the record the last delegated event was in (looked at first by the next one). */
+  hit: number;
+}
+
+/** A delegated event and the listener running its handlers, last put on `at` (see dispatchRow()). */
+export interface Waiting {
+  event: Event;
+  at: Node;
+  run: (this: Node, event: Event) => void;
 }

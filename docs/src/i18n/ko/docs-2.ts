@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p><code>String(card)</code>와 <code>card.className</code>은 둘 다 클래스 이름을 돌려줍니다.</p>
+      <h3>스타일을 쓰지 않는 앱</h3>
+      <p>앱에서 <code>createCss</code>, <code>css</code>, <code>cx</code>, <code>variants</code>, <code>keyframes</code>, <code>globalStyle</code> 중 어느 것도 호출하지 않는다면, 번들러에서 <code>__NUCLO_STYLE__</code>을 <code>false</code>로 정의하세요. 그러면 Nuclo가 이 전역들을 등록하지 않고, 스타일 엔진이 번들에서 빠집니다. 줄어드는 크기는 minify 기준 약 12 KB, gzip 기준 약 4.5 KB입니다.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>esbuild에서는 <code>--define:__NUCLO_STYLE__=false</code>를 넘기세요. <code>import { css } from 'nuclo'</code> 같은 named import는 그대로 동작합니다. 전역 타입에는 여전히 선언되어 있지만, 전역 <code>css()</code>를 호출하면 <code>ReferenceError</code>가 발생합니다.</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li><code>renderToString()</code> 다음에 호출하세요. 렌더링 도중 만들어진 규칙까지 포함됩니다.</li>
         <li>페이지나 요청 하나가 아니라 프로세스 전체의 규칙을 담고, 계속 쌓이기만 합니다. 클래스 이름이 내용 해시라서 그래도 안전합니다.</li>
         <li><code>&lt;style id="nuclo-styles"&gt;</code>에 넣으세요. 클라이언트는 그 요소를 재사용하고 이미 들어 있는 규칙은 건너뜁니다. id가 다르거나 없으면 클라이언트가 모든 규칙을 담은 스타일시트를 하나 더 만들어 버립니다.</li>
-        <li>텍스트를 이스케이프하지 않으므로 신뢰할 수 없는 입력을 스타일 값에 넣지 마세요.</li>
+        <li>규칙 안에 <code>&lt;/style</code>이 있으면 슬래시 앞에 백슬래시를 붙입니다. CSS는 이를 원래와 같은 텍스트로 읽으므로, 출력이 <code>&lt;style&gt;</code> 요소를 일찍 닫아 버리는 일은 없습니다. 그 밖에는 아무것도 이스케이프하지 않으니, 신뢰할 수 없는 입력을 스타일 값에 절대 넣지 마세요.</li>
       </ul>
       <p><code>resetStyles()</code>는 테스트용 헬퍼입니다. 모든 규칙과 <code>#nuclo-styles</code> 요소를 지웁니다. 앞서 만든 스타일은 클래스 이름은 남지만 CSS는 사라집니다. 앱이나 서버에서는 호출하지 마세요.</p>
       ${code("setup.test.ts", `

@@ -1,18 +1,6 @@
 const ON_DOUBLE_CLICK = "onDoubleClick";
 
 /**
- * `onMount`/`onDestroy` look like `on*` event attributes but aren't real DOM
- * events — there is no native `onmount`/`ondestroy` IDL property for
- * `"onmount" in element` to find, so without this exclusion they'd fall into
- * the generic addEventListener fallback below and silently never fire (the
- * browser never dispatches a "mount"/"destroy" event). attributes.ts special-
- * cases these two keys before ever calling this function; the exclusion here
- * is what makes list/template.ts's row-template analysis correctly bail its
- * skeleton-clone fast path for rows using them too (see element/lifecycle.ts).
- */
-const RESERVED_LIFECYCLE_ATTRIBUTES = new Set(["onMount", "onDestroy"]);
-
-/**
  * One record per handler nuclo attached. `kind` says how to release it:
  * an addEventListener registration (bubble or capture phase) from on(), a
  * native IDL handler property (`onclick`, ...), or the addEventListener
@@ -117,7 +105,15 @@ export function eventAttributeToProperty(attribute: string): string | null {
     return null;
   }
 
-  if (RESERVED_LIFECYCLE_ATTRIBUTES.has(attribute)) return null;
+  // `onMount`/`onDestroy` look like `on*` event attributes but aren't real DOM
+  // events — there is no native `onmount`/`ondestroy` IDL property for
+  // `"onmount" in element` to find, so without this exclusion they'd fall into
+  // the generic addEventListener fallback and silently never fire (the
+  // browser never dispatches a "mount"/"destroy" event). attributes.ts special-
+  // cases these two keys before ever calling this function; the exclusion here
+  // is what makes list/template.ts's row-template analysis correctly bail its
+  // skeleton-clone fast path for rows using them too (see element/lifecycle.ts).
+  if (attribute === "onMount" || attribute === "onDestroy") return null;
   if (attribute === ON_DOUBLE_CLICK) return "ondblclick";
   return attribute.toLowerCase();
 }

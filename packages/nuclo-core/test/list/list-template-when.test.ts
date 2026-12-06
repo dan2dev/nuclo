@@ -224,7 +224,7 @@ describe("SLOT_WHEN — content the template cannot vouch for keeps the normal b
   }
 
   it("is decided on the first row", () => {
-    items = makeItems(1);
+    items = makeItems(2);
     for (const [name, render] of OPAQUE) {
       container.textContent = "";
       expect(mount(render).template, name).toBeNull();

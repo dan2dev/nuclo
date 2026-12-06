@@ -5,6 +5,8 @@
 /// <reference path="../../types/index.d.ts" />
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render } from "../../src/render";
+import { update } from "../../src/update/update";
+import { pendingViewCount } from "../../src/region/runtime";
 import "../../src";
 
 /**
@@ -287,6 +289,61 @@ describe("region() / into()", () => {
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('two regions share the id "main"'));
     second.remove();
+  });
+
+  it("gives a second region under the same id only the views placed after it; the first keeps what it shows", () => {
+    let second = false;
+    let late = false;
+    render(
+      div(
+        section({ id: "first" }, region({ id: "main" })),
+        into("main", span("early")),
+        when(() => second, section({ id: "second" }, region({ id: "main" }))),
+        when(() => late, into("main", span("late"))),
+      ),
+      container,
+    );
+    second = true;
+    update();
+    late = true;
+    update();
+    expect(container.querySelector("#first")!.textContent).toBe("early");
+    expect(container.querySelector("#second")!.textContent).toBe("late");
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a region whose empty content runs a nested render() while the tree is first built", () => {
+    const aside = document.body.appendChild(document.createElement("aside"));
+    let rendered = false;
+    let page = true;
+    const Placeholder = () => {
+      if (!rendered) {
+        rendered = true;
+        render(div("toasts"), aside);
+      }
+      return "Select a page";
+    };
+    render(
+      div(div({ id: "h" }, region({ id: "main", empty: p(Placeholder) })), when(() => page, div(into("main", section({ id: "page" }, "page"))))),
+      container,
+    );
+    const shown = () => container.querySelector("#h")!.textContent;
+    const first = shown();
+    page = false;
+    update();
+    const closed = shown();
+    page = true;
+    update();
+    expect([first, closed, shown()]).toEqual(["page", "Select a page", "page"]);
+    aside.remove();
+  });
+
+  it("stops listing the views of trees wiped by hand as waiting once a sweep runs, with no update()", () => {
+    for (let i = 0; i < 200; i++) {
+      render(div(into(`burst-${i}`, span("v"))), container);
+      container.innerHTML = "";
+    }
+    expect(pendingViewCount("burst-0")).toBe(0);
   });
 
   it("is not fooled by a region that was replaced by a later render", () => {

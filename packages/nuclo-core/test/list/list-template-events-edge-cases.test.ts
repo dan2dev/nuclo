@@ -633,26 +633,33 @@ describe("template rows — an ancestor removes the whole list", () => {
   });
 });
 
-describe("template rows — handler elements kept with the row's leaves", () => {
-  // A row keeps the element of each `on*` handler after its leaves, so
-  // cleanup nulls the handlers without walking the row.
+describe("template rows — handlers kept with the row's leaves", () => {
+  // A row keeps its own `on*` handlers after its leaves, in slot order: the
+  // host's listener calls them from there, and the row's elements hold none.
   type Attrs = ExpandedElementAttributes<ElementTagName>;
   const handler = (fn: () => void) => ({ onclick: fn }) as unknown as Attrs;
 
-  it("keeps one entry per handler, on the first row and on clones", () => {
+  it("keeps each row's handlers in slot order, on the first row and on clones", () => {
     const rows = makeRows(3);
+    const fns = rows.map(() => ({ row() {}, aClick() {}, aOver() {}, bClick() {} }));
     const runtime = createListRuntime(
       () => rows,
-      (row: Row) => tr(handler(() => {}), td(a(handler(() => {}), { onmouseover: () => {} } as unknown as Attrs, () => row.label)), td(b(handler(() => {})))),
+      (row: Row) => {
+        const own = fns[row.id]!;
+        return tr(handler(own.row), td(a(handler(own.aClick), { onmouseover: own.aOver } as unknown as Attrs, () => row.label)), td(b(handler(own.bClick))));
+      },
       container as never,
       0,
     );
     expect(runtime.template).toBeTruthy();
+    expect(runtime.records).toHaveLength(3);
     for (const [i, record] of runtime.records.entries()) {
-      const row = container.querySelectorAll("tr")[i]!;
-      const link = row.querySelector("a");
-      // One reactive text leaf, then: the row, the link twice, the <b>.
-      expect(record.dyn!.slice(4)).toEqual([row, link, link, row.querySelector("b")]);
+      // One reactive text leaf, then the handlers: the row's, the link's
+      // two, the <b>'s.
+      const held = record.dyn!.slice(4);
+      const own = fns[i]!;
+      expect(held).toHaveLength(4);
+      [own.row, own.aClick, own.aOver, own.bClick].forEach((fn, k) => expect(held[k]).toBe(fn));
     }
   });
 

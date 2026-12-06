@@ -99,10 +99,11 @@ interface EngineState {
 	groupRules: Map<string, CSSGroupingRule>;
 
 	// Normalized rules already sitting in a freshly-adopted stylesheet that this
-	// module didn't insert itself — e.g. server-rendered CSS being hydrated.
-	// Rebuilt on every fresh bind in ensureSheet(); null when there is nothing
-	// external to guard against.
-	externalRules: Map<string, Set<string>> | null;
+	// module didn't insert itself, e.g. server-rendered CSS being hydrated. Each
+	// entry is the rule's scope ("" at top level, else its group's normalized
+	// prelude), "\n", then its normalized cssText. Rebuilt on every fresh bind in
+	// ensureSheet(); null when there is nothing external to guard against.
+	externalRules: Set<string> | null;
 	hasExternalGroups: boolean;
 }
 
@@ -127,7 +128,9 @@ function createState(): EngineState {
 	};
 }
 
-const ENGINE_STATE_KEY = Symbol.for("nuclo.style.engine.v2");
+// PURE: bundlers don't know Symbol.for() is side-effect free; without the mark
+// this line keeps the module in apps that never style.
+const ENGINE_STATE_KEY = /* @__PURE__ */ Symbol.for("nuclo.style.engine.v2");
 const globalScope = globalThis as unknown as Record<symbol, EngineState>;
 // Importing the runtime does not allocate the registry until styling is used.
 let cachedState: EngineState | undefined;
@@ -139,21 +142,12 @@ function getState(): EngineState {
 export function registerQueries(queries: Iterable<string>) {
 	for (const query of queries) {
 		const state = getState();
-		if (!state.queryRules.has(query)) state.queryRules.set(query, []);
-	}
-}
-
-function createGroup(s: CSSStyleSheet, query: string): CSSGroupingRule | null {
-	const state = getState();
-	try {
-		const idx = s.cssRules.length;
-		s.insertRule(query + "{}", idx);
-		const group = s.cssRules[idx] as CSSGroupingRule;
-		state.groupRules.set(query, group);
-		state.groupRules.set(groupQueryOf(group), group);
-		return group;
-	} catch {
-		return null; // unsupported at-rule in this environment
+		if (state.queryRules.has(query)) continue;
+		state.queryRules.set(query, []);
+		// A sheet already bound gets the group now, in theme order: created on
+		// first use, it would follow whichever group happened to be used first.
+		const s = state.sheet;
+		if (s && typeof document !== "undefined" && state.sheetDocument === document && s.ownerNode?.isConnected) getOrCreateGroup(s, query);
 	}
 }
 
@@ -171,75 +165,28 @@ function groupQueryOf(rule: CSSRule) {
 	return query;
 }
 
-function ruleIdentity(rule: CSSRule) {
-	return rule instanceof CSSStyleRule ? rule.selectorText : groupQueryOf(rule);
-}
-
-function rememberExternalRule(rule: CSSRule, query: string | undefined) {
-	const state = getState();
-	if (!state.externalRules) return;
-	const key = contextKeyOf(query, ruleIdentity(rule));
-	let texts = state.externalRules.get(key);
-	if (!texts) {
-		texts = new Set();
-		state.externalRules.set(key, texts);
-	}
-	texts.add(rule.cssText);
-}
-
-function consumeExternalRule(rule: CSSRule, query: string | undefined) {
-	const state = getState();
-	if (!state.externalRules) return false;
-	const key = contextKeyOf(query, ruleIdentity(rule));
-	const texts = state.externalRules.get(key);
-	if (!texts?.delete(rule.cssText)) return false;
-	if (texts.size === 0) state.externalRules.delete(key);
-	if (state.externalRules.size === 0) state.externalRules = null;
-	return true;
-}
-
 /**
- * Index an already-populated stylesheet found on adopt (SSR output, most
- * commonly): every top-level conditional grouping rule (@media/@container/…)
- * is registered into groupRules (by its reconstructed at-rule text) so later
- * record() calls append into it instead of creating a sibling duplicate. The
- * other rules are indexed by scope, selector/prelude, and normalized cssText
- * so exact server/client matches can be skipped without hiding a changed
- * named or global rule that happens to reuse the same selector.
+ * Claims an adopted (server-rendered) rule identical to one just inserted:
+ * same scope and same normalized cssText. The selector is part of that text,
+ * so a changed named or global rule that reuses a selector is never hidden.
+ * Callers check `externalRules` before reading the inserted rule back: in
+ * Blink that read creates a CSSOM wrapper the sheet keeps for good, which a
+ * sheet with nothing adopted should never pay for.
  */
-function indexExternalRules(rules: CSSRuleList) {
+function claimAdopted(rule: CSSRule, scope: string) {
 	const state = getState();
-	for (let i = 0; i < rules.length; i++) {
-		const rule = rules[i];
-		if (rule instanceof CSSStyleRule) {
-			rememberExternalRule(rule, undefined);
-			continue;
-		}
-		const prelude = groupQueryOf(rule);
-		if ("cssRules" in rule && !prelude.startsWith("@keyframes")) {
-			const group = rule as CSSGroupingRule;
-			state.hasExternalGroups = true;
-			state.groupRules.set(prelude, group);
-			for (let j = 0; j < group.cssRules.length; j++) {
-				rememberExternalRule(group.cssRules[j], prelude);
-			}
-		} else {
-			// @keyframes, @font-face, … — one-shot rules matched by prelude.
-			rememberExternalRule(rule, undefined);
-		}
-	}
+	const adopted = state.externalRules;
+	if (!adopted?.delete(scope + "\n" + rule.cssText)) return false;
+	if (!adopted.size) state.externalRules = null;
+	return true;
 }
 
 function insertBase(s: CSSStyleSheet, rule: string) {
 	const state = getState();
 	try {
 		s.insertRule(rule, state.baseRuleCount);
-		const inserted = s.cssRules[state.baseRuleCount];
-		if (consumeExternalRule(inserted, undefined)) {
-			s.deleteRule(state.baseRuleCount);
-			return;
-		}
-		state.baseRuleCount++;
+		if (state.externalRules && claimAdopted(s.cssRules[state.baseRuleCount], "")) s.deleteRule(state.baseRuleCount);
+		else state.baseRuleCount++;
 	} catch {
 		// Invalid value/selector: drop the declaration, like browsers do for bad CSS.
 	}
@@ -250,8 +197,7 @@ function insertGrouped(group: CSSGroupingRule, rule: string) {
 	try {
 		const index = group.cssRules.length;
 		group.insertRule(rule, index);
-		const inserted = group.cssRules[index];
-		if (state.externalRules && consumeExternalRule(inserted, groupQueryOf(group))) group.deleteRule(index);
+		if (state.externalRules && claimAdopted(group.cssRules[index], groupQueryOf(group))) group.deleteRule(index);
 	} catch {
 		// Invalid value/selector: drop the declaration, like browsers do for bad CSS.
 	}
@@ -259,27 +205,27 @@ function insertGrouped(group: CSSGroupingRule, rule: string) {
 
 function getOrCreateGroup(s: CSSStyleSheet, query: string): CSSGroupingRule | null {
 	const state = getState();
-	const direct = state.groupRules.get(query);
-	if (direct) return direct;
-	if (!state.hasExternalGroups) return createGroup(s, query);
-
-	// CSSOM may normalize whitespace in an at-rule prelude. Normalize the
-	// authored query through a temporary empty group before deciding that an
-	// adopted SSR group is missing.
+	let group = state.groupRules.get(query);
+	if (group) return group;
 	try {
 		const index = s.cssRules.length;
 		s.insertRule(query + "{}", index);
-		const normalized = groupQueryOf(s.cssRules[index]);
-		s.deleteRule(index);
-		const existing = state.groupRules.get(normalized);
+		group = s.cssRules[index] as CSSGroupingRule;
+		// CSSOM may normalize whitespace in the prelude: with adopted (SSR)
+		// groups around, reuse the one with this normalized form instead.
+		const normalized = groupQueryOf(group);
+		const existing = state.hasExternalGroups ? state.groupRules.get(normalized) : undefined;
 		if (existing) {
-			state.groupRules.set(query, existing);
-			return existing;
+			s.deleteRule(index);
+			group = existing;
+		} else {
+			state.groupRules.set(normalized, group);
 		}
+		state.groupRules.set(query, group);
+		return group;
 	} catch {
-		return null;
+		return null; // unsupported at-rule in this environment
 	}
-	return createGroup(s, query);
 }
 
 /**
@@ -315,20 +261,32 @@ export function ensureSheet(): CSSStyleSheet | null {
 	state.externalRules = null;
 	state.hasExternalGroups = false;
 	if (!state.sheet) return null;
-	if (state.sheet.cssRules.length > 0) {
-		// Leading top-level non-group rules (style rules, @keyframes — before
-		// the first @media/@container group) are this element's existing
-		// "base" region — count them so insertBase() keeps inserting new base
-		// rules right after them, still ahead of every group.
-		let i = 0;
-		while (i < state.sheet.cssRules.length) {
-			const r = state.sheet.cssRules[i];
-			if (!(r instanceof CSSStyleRule) && "cssRules" in r && !groupQueryOf(r).startsWith("@keyframes")) break;
-			i++;
+	const adopted = state.sheet.cssRules;
+	if (adopted.length > 0) {
+		// An already-populated sheet (SSR output, most commonly). Index its rules
+		// so exact server/client matches are claimed instead of re-inserted, and
+		// register every top-level conditional group (@media/@container/...) so
+		// record() appends into it instead of creating a sibling duplicate. The
+		// leading non-group rules (style rules, @keyframes, ... before the first
+		// group) are the existing "base" region: insertBase() keeps inserting new
+		// base rules right after them, still ahead of every group.
+		const external = new Set<string>();
+		let firstGroup = -1;
+		for (let i = 0; i < adopted.length; i++) {
+			const rule = adopted[i];
+			if (rule instanceof CSSStyleRule || !("cssRules" in rule) || groupQueryOf(rule).startsWith("@keyframes")) {
+				external.add("\n" + rule.cssText);
+				continue;
+			}
+			if (firstGroup < 0) firstGroup = i;
+			const prelude = groupQueryOf(rule);
+			const group = rule as CSSGroupingRule;
+			state.hasExternalGroups = true;
+			state.groupRules.set(prelude, group);
+			for (let j = 0; j < group.cssRules.length; j++) external.add(prelude + "\n" + group.cssRules[j].cssText);
 		}
-		state.baseRuleCount = i;
-		state.externalRules = new Map();
-		indexExternalRules(state.sheet.cssRules);
+		state.baseRuleCount = firstGroup < 0 ? adopted.length : firstGroup;
+		state.externalRules = external;
 	}
 	for (const rule of state.baseRules) insertBase(state.sheet, ruleText(rule));
 	for (const [query, rules] of state.queryRules) {
@@ -443,31 +401,6 @@ function ruleText(rule: RuleEntry) {
 }
 
 /**
- * True for strings usable verbatim as an unescaped CSS class selector:
- * letters/digits/`-`/`_`, not starting with a digit or `-`+digit.
- * Char-code loop rather than a RegExp — this runs on the cold mint path but
- * stays allocation-free either way.
- */
-function isValidClassName(name: string) {
-	if (name.length === 0 || name === "-") return false;
-	for (let i = 0; i < name.length; i++) {
-		const c = name.charCodeAt(i);
-		const ok =
-			(c >= 97 && c <= 122) || // a-z
-			(c >= 65 && c <= 90) || // A-Z
-			c === 45 || c === 95 || // - _
-			(i > 0 && c >= 48 && c <= 57); // 0-9, never leading
-		if (!ok) return false;
-	}
-	// "-9foo" is not a valid identifier start either.
-	if (name.charCodeAt(0) === 45 && name.length > 1) {
-		const second = name.charCodeAt(1);
-		if (second >= 48 && second <= 57) return false;
-	}
-	return true;
-}
-
-/**
  * Mint (or reuse) the class for a declaration block in a selector context.
  * `decls` is a flat [prop, value, prop, value, …] list.
  *
@@ -483,7 +416,8 @@ function isValidClassName(name: string) {
  * named one and takes the name verbatim; otherwise the name is only a
  * readable prefix on a content-addressed prefix (`app-root-1a2b3c`), which is
  * how a named style's non-base contexts and its cx() merges stay identifiable
- * in devtools without ever colliding with the base class.
+ * in devtools without ever colliding with the base class. css() validates the
+ * name before it gets here, so it is always usable as a class selector.
  */
 export function atomBlock(
 	query: string | undefined,
@@ -493,13 +427,6 @@ export function atomBlock(
 	exactName = false,
 ) {
 	const state = getState();
-	if (name !== undefined && !isValidClassName(name)) {
-		console.warn(
-			`[nuclo] css() name ${JSON.stringify(name)} is not a valid CSS class name ` +
-				"(letters, digits, - and _ only, not starting with a digit); falling back to a generated name.",
-		);
-		name = undefined;
-	}
 	const contextKey = contextKeyOf(query, suffix);
 	let declKey = name === undefined ? "a" + contextKey : "n" + appendKeyPart("", name) + contextKey;
 	const declsAt = declKey.length;
@@ -516,10 +443,7 @@ export function atomBlock(
 	} else {
 		className = exactName ? name : name + "-" + hash(declKey);
 		if (state.atomMeta.has(className)) {
-			console.warn(
-				`[nuclo] css() name ${JSON.stringify(className)} is already used by a different style. ` +
-					"Both rules are emitted under the same class, so they will override each other — rename one.",
-			);
+			console.warn(`[nuclo] css() name ${JSON.stringify(className)} is already used by a different style; rename one.`);
 			// The class now means the newer block: merges cached against the older one are stale.
 			state.mergeCache.clear();
 		}
@@ -581,14 +505,14 @@ export function getStyleEpoch() {
 	return (cachedState ?? globalScope[ENGINE_STATE_KEY])?.styleEpoch ?? 0;
 }
 
-/** Register a non-atomic rule (keyframes, global styles) once per dedupe key. */
-export function addRawRule(dedupeKey: string, rule: string) {
+/** Register a non-atomic rule (keyframes, global styles) once; its own text is the dedupe key. */
+export function addRawRule(rule: string) {
 	const state = getState();
-	if (state.rawKeys.has(dedupeKey)) {
+	if (state.rawKeys.has(rule)) {
 		ensureSheet();
 		return;
 	}
-	state.rawKeys.add(dedupeKey);
+	state.rawKeys.add(rule);
 	record(rule, undefined);
 }
 
@@ -604,7 +528,12 @@ function listText(state: EngineState, rules: RuleEntry[]) {
 	return part.text;
 }
 
-/** All generated CSS — base rules first, then at-rule groups in registration order. */
+/**
+ * All generated CSS: base rules first, then at-rule groups in registration
+ * order. Ready to inline in a <style> element: "</style" (say, in a raw value
+ * built from user data) is written as "<\/style", which CSS reads the same but
+ * which can't close the element early.
+ */
 export function getCssText() {
 	const state = getState();
 	if (state.cssTextCache !== null) return state.cssTextCache;
@@ -612,8 +541,7 @@ export function getCssText() {
 	for (const [query, rules] of state.queryRules) {
 		if (rules.length > 0) out += query + "{" + listText(state, rules) + "}";
 	}
-	state.cssTextCache = out;
-	return out;
+	return (state.cssTextCache = out.replace(/<\/(style)/gi, "<\\/$1"));
 }
 
 /** Clear all engine state (test helper). Removes the injected style element. */

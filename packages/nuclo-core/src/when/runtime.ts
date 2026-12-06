@@ -1,10 +1,12 @@
-import { clearBetweenMarkers, insertNodesBefore, withScopedInsertion } from "../shared/dom";
+import { clearBetweenMarkers, withScopedInsertion } from "../shared/dom";
 import { all, membersOf, track, WHEN_KIND, type UpdateScope } from "../update/scope";
 import { applyNodeModifier } from "../element/modifiers";
-import { getFactoryMods } from "../element/factory-meta";
+import { getFactoryTag } from "../element/factory-meta";
 import { mountQueueMark, cancelMountsSince } from "../element/lifecycle";
 import { isFunction, isZeroArityFunction } from "../shared/type-guards";
 import { logError } from "../shared/errors";
+import { isHydrating, runWithoutHydration } from "../hydration";
+import { isWhen, renderWhen } from "./builder";
 
 export interface WhenGroup<TTagName extends ElementTagName = ElementTagName> {
   condition: WhenCondition;
@@ -34,22 +36,17 @@ export interface WhenRuntime<TTagName extends ElementTagName = ElementTagName> {
  * start marker, under a symbol. This keeps the global registry free of
  * strong references to the runtime (which holds the host element, branch
  * content, and markers), so removing the surrounding DOM subtree makes the
- * runtime collectible — even if update() is never called again. The
- * FinalizationRegistry prunes dead WeakRefs once the marker is collected;
- * updateWhenRuntimes() also prunes as it iterates.
+ * runtime collectible — even if update() is never called again. Dead WeakRefs
+ * are pruned by updateWhenRuntimes() as it iterates and, between passes, by
+ * track()'s amortized sweep — no FinalizationRegistry, for the reason
+ * update/registry.ts gives: a register() per block costs more than the husk.
  */
 const activeWhenRuntimes = all[WHEN_KIND] as Set<WeakRef<Comment>>;
-// Stored on the marker itself (see update/registry.ts entryStore()).
+// Stored on the marker itself (see update/registry.ts entryStore()). Cleared
+// by assigning undefined, never by delete, which would make the comment's
+// wrapper a dictionary.
 const RUNTIME = Symbol("nuclo.when.runtime");
 type Marked = Comment & { [RUNTIME]?: WhenRuntime<ElementTagName> };
-const whenRuntimeByMarker = {
-  get(marker: Marked) { return marker[RUNTIME]; },
-  set(marker: Marked, runtime: WhenRuntime<ElementTagName>) { marker[RUNTIME] = runtime; },
-  delete(marker: Marked) { marker[RUNTIME] = undefined; },
-};
-const whenMarkerFinalizer = typeof FinalizationRegistry !== "undefined"
-  ? new FinalizationRegistry<WeakRef<Comment>>((ref) => { activeWhenRuntimes.delete(ref); })
-  : null;
 
 /**
  * Evaluates which condition branch should be active.
@@ -68,6 +65,15 @@ export function evaluateActiveCondition<TTagName extends ElementTagName>(
   return elseContent.length > 0 ? -1 : null;
 }
 
+/** Replaces the rendered branch with `next`, which must differ from the active one. */
+function showBranch<TTagName extends ElementTagName>(runtime: WhenRuntime<TTagName>, next: number | null) {
+  // Nothing rendered (null) leaves nothing between the markers to clear.
+  if (runtime.activeIndex !== null) clearBetweenMarkers(runtime.startMarker, runtime.endMarker);
+  runtime.activeIndex = next;
+  if (next === null) return;
+  renderContentItems(next >= 0 ? runtime.groups[next].content : runtime.elseContent, runtime.host, runtime.index, runtime.endMarker);
+}
+
 /**
  * Main render function for when/else conditionals.
  * Evaluates conditions, clears old content, and renders the active branch.
@@ -75,23 +81,9 @@ export function evaluateActiveCondition<TTagName extends ElementTagName>(
 export function renderWhenContent<TTagName extends ElementTagName>(
   runtime: WhenRuntime<TTagName>
 ) {
-  const { groups, elseContent, host, index, endMarker } = runtime;
-
-  const newActive = evaluateActiveCondition(groups, elseContent);
-
+  const next = evaluateActiveCondition(runtime.groups, runtime.elseContent);
   // No change needed
-  if (newActive === runtime.activeIndex) return;
-
-  // Clear previous content and update active index
-  clearBetweenMarkers(runtime.startMarker, runtime.endMarker);
-  runtime.activeIndex = newActive;
-
-  // Nothing to render
-  if (newActive === null) return;
-
-  // Render the active branch
-  const contentToRender = newActive >= 0 ? groups[newActive].content : elseContent;
-  renderContentItems(contentToRender, host, index, endMarker);
+  if (next !== runtime.activeIndex) showBranch(runtime, next);
 }
 
 /**
@@ -102,20 +94,18 @@ export function renderWhenContent<TTagName extends ElementTagName>(
 export function registerWhenRuntime<TTagName extends ElementTagName>(
   runtime: WhenRuntime<TTagName>
 ) {
-  const existing = whenRuntimeByMarker.get(runtime.startMarker);
-  whenRuntimeByMarker.set(runtime.startMarker, runtime as WhenRuntime<ElementTagName>);
+  const marker: Marked = runtime.startMarker;
+  const existing = marker[RUNTIME];
+  marker[RUNTIME] = runtime as WhenRuntime<ElementTagName>;
   // Re-registration for the same markers (forceUpdate() reclaim): the new
-  // runtime replaced the old on the marker; the iteration set and finalizer
-  // already track this marker, so adding again would only grow the set.
-  if (existing) return;
-  const ref = new WeakRef(runtime.startMarker);
-  track(WHEN_KIND, ref);
-  whenMarkerFinalizer?.register(runtime.startMarker, ref);
+  // runtime replaced the old on the marker; the iteration set already tracks
+  // this marker, so adding again would only grow the set.
+  if (!existing) track(WHEN_KIND, new WeakRef(marker));
 }
 
 /** The live runtime registered for a claimed start marker, if any. */
 export function getWhenRuntime(startMarker: Comment): WhenRuntime<ElementTagName> | undefined {
-  return whenRuntimeByMarker.get(startMarker);
+  return (startMarker as Marked)[RUNTIME];
 }
 
 /**
@@ -137,37 +127,39 @@ export function updateWhenRuntimes(scope?: UpdateScope) {
   for (const root of scope.roots) updateWhenSet(membersOf(root, WHEN_KIND) as Set<WeakRef<Comment>>);
 }
 
+/** Drops a block from the pass for good: its runtime and both registry entries. */
+function forget(set: Set<WeakRef<Comment>>, ref: WeakRef<Comment>, marker: Marked | undefined) {
+  if (marker) marker[RUNTIME] = undefined;
+  set.delete(ref);
+  activeWhenRuntimes.delete(ref);
+}
+
 /** `set` is the global registry or one scope root's members; pruning hits both. */
 function updateWhenSet(set: Set<WeakRef<Comment>>) {
   for (const ref of set) {
-    const startMarker = ref.deref();
+    const startMarker: Marked | undefined = ref.deref();
+    const runtime = startMarker?.[RUNTIME];
 
-    // Comment node was garbage collected
-    if (startMarker === undefined) {
-      set.delete(ref);
-      activeWhenRuntimes.delete(ref);
+    // Garbage collected, never registered, or no longer in the document.
+    if (!startMarker || !runtime || !startMarker.isConnected) {
+      forget(set, ref, startMarker);
       continue;
     }
 
-    const runtime = whenRuntimeByMarker.get(startMarker);
-    if (!runtime) {
-      set.delete(ref);
-      activeWhenRuntimes.delete(ref);
-      continue;
-    }
-
-    // Check if markers are still connected to DOM
-    if (!startMarker.isConnected || !runtime.endMarker.isConnected) {
-      whenRuntimeByMarker.delete(startMarker);
-      set.delete(ref);
-      activeWhenRuntimes.delete(ref);
-      continue;
-    }
-
-    const mark = mountQueueMark();
     const previous = runtime.activeIndex;
+    let mark = -1;
     try {
-      renderWhenContent(runtime);
+      const next = evaluateActiveCondition(runtime.groups, runtime.elseContent);
+      if (next === previous) continue;
+      // Only a switch touches the end marker, so only a switch checks it: a
+      // clear past an end marker removed behind nuclo's back would run on to
+      // the end of the parent.
+      if (!runtime.endMarker.isConnected) {
+        forget(set, ref, startMarker);
+        continue;
+      }
+      mark = mountQueueMark();
+      showBranch(runtime, next);
     } catch (error) {
       // Same policy as a throwing text/attribute resolver: log, keep the pass
       // going and try again on the next update().
@@ -176,7 +168,7 @@ function updateWhenSet(set: Set<WeakRef<Comment>>) {
       // branch that threw mid-render left partial content behind: drop it and
       // forget the branch, so the next update() renders it from scratch.
       // Nothing the failed render built may mount on the next flush.
-      cancelMountsSince(mark);
+      if (mark !== -1) cancelMountsSince(mark);
       if (runtime.activeIndex !== previous) {
         clearBetweenMarkers(startMarker, runtime.endMarker);
         runtime.activeIndex = null;
@@ -201,11 +193,17 @@ function renderContentItem<TTagName extends ElementTagName>(
   // path matters — it adds and deletes an own `appendChild` on the host, which
   // drops the element out of the engine's fast property mode for good.
   // Factory check first: `length` on a function is slow in JavaScriptCore.
-  if (!isFunction(item) || getFactoryMods(item) !== undefined || isZeroArityFunction(item)) {
+  if (!isFunction(item) || getFactoryTag(item) !== undefined || isZeroArityFunction(item)) {
     return applyNodeModifier(host, item, index);
   }
 
-  // Other functions (nested when()/list() blocks, custom modifiers) may append
+  // A nested when() inserts its own markers ahead of endMarker: no scoping.
+  if (isWhen(item)) {
+    renderWhen(item, host, index, endMarker);
+    return null;
+  }
+
+  // Other functions (nested list() blocks, custom modifiers) may append
   // to the host: scope those appends so they land before endMarker.
   return withScopedInsertion(host, endMarker, () => {
     const maybeNode = applyNodeModifier(host, item, index);
@@ -217,7 +215,8 @@ function renderContentItem<TTagName extends ElementTagName>(
 /**
  * Renders a list of content items before `endMarker` (any reference node in
  * the host — a region inserts ahead of its unclaimed server markup), in
- * source order.
+ * source order. Always a fresh build: mid-hydration it must not claim the
+ * host's server nodes, which belong to whatever follows.
  *
  * Each node is inserted as soon as its item produces it: nested when()/list()
  * blocks insert their own markers while they run, so collecting the element
@@ -229,9 +228,16 @@ export function renderContentItems<TTagName extends ElementTagName>(
   host: ExpandedElement<TTagName>,
   index: number,
   endMarker: Node
-) {
-  for (const item of items) {
-    const node = renderContentItem(item, host, index, endMarker);
-    if (node) insertNodesBefore([node], endMarker);
+): void {
+  if (isHydrating()) return runWithoutHydration(() => renderContentItems(items, host, index, endMarker));
+  for (let i = 0; i < items.length; i++) {
+    const node = renderContentItem(items[i], host, index, endMarker);
+    if (!node) continue;
+    // A failed insert is logged and skipped, like a failed removal.
+    try {
+      endMarker.parentNode?.insertBefore(node, endMarker);
+    } catch (error) {
+      logError("Failed to insert node before reference", error);
+    }
   }
 }

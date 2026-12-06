@@ -17,29 +17,27 @@ export const FACTORY_MODS = Symbol("nuclo.factory.mods");
  * exactly as the normal build path would.
  */
 export const EVENT_MODIFIER = Symbol("nuclo.event.modifier");
-const SVG_FACTORY = Symbol("nuclo.factory.svg");
-
 /**
- * An SVG factory carries no tag or modifiers (rows containing SVG are never
- * cloned), only this: when() content has to tell it from a resolver.
+ * Marks a modifier that never reads or writes its host's class (scope()): a
+ * claimed host's stale class need not be settled before it runs. Separate
+ * from EVENT_MODIFIER, which the list() template engine replays on clones.
  */
-export function markSvgFactory(factory: object) {
-  (factory as { [SVG_FACTORY]?: boolean })[SVG_FACTORY] = true;
-}
-
-export function isSvgFactory(fn: unknown) {
-  return (fn as { [SVG_FACTORY]?: boolean })[SVG_FACTORY] === true;
-}
+export const CLASS_BLIND = Symbol("nuclo.class.blind");
 
 interface TaggedFactory {
   [FACTORY_TAG]?: string;
   [FACTORY_MODS]?: readonly unknown[];
 }
 
+/**
+ * Tags a factory. An SVG factory gets no modifier list (`undefined`): rows
+ * containing SVG are never cloned. Both symbols are always written, in this
+ * order, so every factory has the same shape.
+ */
 export function setFactoryMeta(
   factory: unknown,
   tag: string,
-  mods: readonly unknown[],
+  mods: readonly unknown[] | undefined,
 ) {
   (factory as TaggedFactory)[FACTORY_TAG] = tag;
   (factory as TaggedFactory)[FACTORY_MODS] = mods;

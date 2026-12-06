@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p>Sia <code>String(card)</code> sia <code>card.className</code> restituiscono i nomi delle classi.</p>
+      <h3>App che non usano gli stili</h3>
+      <p>Se la tua app non chiama nessuna delle funzioni <code>createCss</code>, <code>css</code>, <code>cx</code>, <code>variants</code>, <code>keyframes</code> e <code>globalStyle</code>, definisci <code>__NUCLO_STYLE__</code> come <code>false</code> nel tuo bundler. Nuclo allora non registra quei globali, e il motore degli stili resta fuori dal bundle: circa 12 KB minificati, o 4,5 KB gzip.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>Con esbuild, passa <code>--define:__NUCLO_STYLE__=false</code>. Gli import nominati come <code>import { css } from 'nuclo'</code> continuano a funzionare. Una chiamata alla <code>css()</code> globale lancia un <code>ReferenceError</code>, anche se i tipi globali la dichiarano ancora.</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>Chiamala dopo <code>renderToString()</code>: includerà anche le regole create durante il render.</li>
         <li>Copre l'intero processo, non una singola pagina o richiesta, e può solo crescere. Non è un problema, perché i nomi delle classi sono hash del contenuto.</li>
         <li>Mettila in <code>&lt;style id="nuclo-styles"&gt;</code>: il client riusa quell'elemento e salta le regole che contiene già. Con un altro id, o senza, il client aggiunge un secondo foglio di stile e riscrive tutte le regole da capo.</li>
-        <li>Il testo non viene escapato: non mettere mai input non attendibile nei valori di stile.</li>
+        <li>Un <code>&lt;/style</code> dentro una regola riceve un backslash prima dello slash, così l'output non può chiudere in anticipo l'elemento <code>&lt;style&gt;</code>; per il CSS il testo resta lo stesso. Nient'altro viene escapato, quindi non mettere mai input non attendibile nei valori di stile.</li>
       </ul>
       <p><code>resetStyles()</code> è un helper pensato per i test. Rimuove tutte le regole e l'elemento <code>#nuclo-styles</code>; gli stili creati prima conservano i nomi delle classi, ma perdono il loro CSS. Non chiamarla in un'app o su un server.</p>
       ${code("setup.test.ts", `

@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p>クラス名の文字列が欲しいときは、<code>String(card)</code> でも <code>card.className</code> でも取り出せます。</p>
+      <h3>スタイルを使わないアプリ</h3>
+      <p>アプリが <code>createCss</code>、<code>css</code>、<code>cx</code>、<code>variants</code>、<code>keyframes</code>、<code>globalStyle</code> のどれも呼ばないなら、バンドラーで <code>__NUCLO_STYLE__</code> を <code>false</code> と定義してください。すると Nuclo はこれらのグローバルを登録しなくなり、スタイルエンジンがバンドルから外れます。その分、minify 後で約 12 KB、gzip 後で約 4.5 KB 小さくなります。</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>esbuild では <code>--define:__NUCLO_STYLE__=false</code> を渡します。<code>import { css } from 'nuclo'</code> のような名前付きインポートは、引き続き使えます。グローバルの型定義には宣言が残ったままですが、グローバルの <code>css()</code> を呼ぶと <code>ReferenceError</code> が投げられます。</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>呼ぶのは <code>renderToString()</code> のあとです。レンダリング中に作られたルールも含まれます。</li>
         <li>対象は 1 ページでも 1 リクエストでもなくプロセス全体で、ルールは増える一方です。クラス名が中身のハッシュなので、それで問題は起きません。</li>
         <li>出力は <code>&lt;style id="nuclo-styles"&gt;</code> に入れてください。クライアントはその要素を再利用し、含まれているルールの追加を省きます。id が違う、あるいは id がないと、クライアントは全ルールを入れた 2 つ目のスタイルシートを追加してしまいます。</li>
-        <li>テキストはエスケープされません。信頼できない入力を、スタイルの値に入れてはいけません。</li>
+        <li>ルールの中に <code>&lt;/style</code> があると、スラッシュの前にバックスラッシュが入ります。CSS はこれを同じテキストとして読むので、出力が <code>&lt;style&gt;</code> 要素を途中で閉じてしまうことはありません。それ以外は何もエスケープされないので、信頼できない入力を、スタイルの値に入れてはいけません。</li>
       </ul>
       <p><code>resetStyles()</code> はテスト用のヘルパーで、すべてのルールと <code>#nuclo-styles</code> 要素を消し去ります。それまでに作ったスタイルはクラス名こそ残りますが、CSS は失われます。アプリやサーバーのコードでは呼ばないでください。</p>
       ${code("setup.test.ts", `

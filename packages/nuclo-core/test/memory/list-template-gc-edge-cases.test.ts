@@ -47,6 +47,26 @@ function allCollected(refs: Array<WeakRef<object>>): boolean {
 }
 
 describe("real GC — list template edge cases", () => {
+  itGc("releases a row whose delegated click ran once it leaves the list, with no event since", async () => {
+    const state = (() => {
+      let rows = makeRows(3);
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = render(div(list(() => rows, (row: Row) => p({ onClick: () => { void row.label; } }, row.label))), host) as HTMLElement;
+      const clicked = root.children[1]!;
+      clicked.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      const refs: Array<WeakRef<object>> = [new WeakRef(clicked), new WeakRef(rows[1]!)];
+      rows = rows.filter((_, i) => i !== 1);
+      update();
+      return { refs, host, root };
+    })();
+
+    await collectGarbage();
+    expect(allCollected(state.refs)).toBe(true);
+    expect(state.root.children.length).toBe(2);
+    state.host.remove();
+  });
+
   itGc("releases rows moved by a pinned-only swap once they are removed", async () => {
     const state = (() => {
       let rows = makeRows(100);
@@ -203,5 +223,31 @@ describe("real GC — list template edge cases", () => {
     await collectGarbage();
     expect(allCollected(state.refs)).toBe(true);
     state.host.remove();
+  });
+  itGc("releases a delegating list wiped by hand from a host that stays connected, with no update() or event", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const add = vi.spyOn(host, "addEventListener");
+    const remove = vi.spyOn(host, "removeEventListener");
+    const clicks = (spy: typeof add) => spy.mock.calls.filter(([type, , capture]) => type === "click" && capture === true).length;
+    const refs = (() => {
+      const out: Array<WeakRef<object>> = [];
+      for (let round = 0; round < 5; round++) {
+        const rows = makeRows(20, round * 100);
+        render(list(() => rows, (row: Row) => span({ onClick: () => { void row.id; } }, row.label)), host);
+        out.push(new WeakRef(host.firstElementChild!), new WeakRef(rows[0]!));
+        host.textContent = "";
+      }
+      return out;
+    })();
+    // One listener for the host's clicks, whichever lists delegate them; it
+    // holds them weakly.
+    expect([clicks(add), clicks(remove)]).toEqual([1, 0]);
+    add.mockRestore();
+    remove.mockRestore();
+
+    await collectGarbage();
+    expect(allCollected(refs)).toBe(true);
+    host.remove();
   });
 });

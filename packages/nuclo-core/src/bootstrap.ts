@@ -8,33 +8,17 @@ import { render, hydrate, forceUpdate } from "./render";
 import { scope } from "./update/scope";
 import { createCss, css, cx, variants, keyframes, globalStyle } from "./style";
 
-/**
- * Initializes the nuclo runtime by exposing tag builders and utilities.
- */
+// An app's bundler may define this as false (`--define:__NUCLO_STYLE__=false`)
+// to skip the styling globals below, which lets the whole style engine
+// tree-shake out of apps that never style. Named imports still work.
+declare const __NUCLO_STYLE__: boolean | undefined;
 
-export function initializeRuntime() {
-  registerGlobalTagBuilders();
+// Exposes the tag builders and runtime helpers as globals.
+registerGlobalTagBuilders();
+Object.assign(globalThis, { list, update, when, region, into, on, scope, render, hydrate, forceUpdate });
 
-  const registry = globalThis as Record<string, unknown>;
-  registry.list = list;
-  registry.update = update;
-  registry.when = when;
-  registry.region = region;
-  registry.into = into;
-  registry.on = on;
-  registry.scope = scope;
-  registry.render = render;
-  registry.hydrate = hydrate;
-  registry.forceUpdate = forceUpdate;
-
-  // Styling — a themeless default instance plus the factory for themed ones.
+if (typeof __NUCLO_STYLE__ === "undefined" || __NUCLO_STYLE__) {
+  // Styling: a themeless default instance plus the factory for themed ones.
   // None of these names collide with window/globalThis properties.
-  registry.createCss = createCss;
-  registry.css = css;
-  registry.cx = cx;
-  registry.variants = variants;
-  registry.keyframes = keyframes;
-  registry.globalStyle = globalStyle;
+  Object.assign(globalThis, { createCss, css, cx, variants, keyframes, globalStyle });
 }
-
-initializeRuntime();

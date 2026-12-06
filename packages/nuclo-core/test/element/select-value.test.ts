@@ -266,6 +266,24 @@ describe("<select> value", () => {
       update();
       expect(Array.from(el.selectedOptions).map((o) => o.value).sort()).toEqual(["b", "d"]);
     });
+
+    // The list puts the old selection back before the surviving rows update,
+    // so a reactive `selected` that moved in the same update() wins.
+    it.each([
+      ["append", ["a", "b", "c", "d"]],
+      ["removal", ["a", "b"]],
+      ["reorder", ["c", "b", "a"]],
+    ])("a reactive `selected` on surviving options wins over the kept selection (%s)", (_name, next) => {
+      const state = { selected: "a" };
+      let items = ["a", "b", "c"];
+      render(select(list(() => items, (o: string) => option({ value: o, selected: () => state.selected === o }, o))), container);
+      items = next;
+      state.selected = "b";
+      update();
+      expect(selectEl().value).toBe("b");
+      update();
+      expect(selectEl().value).toBe("b");
+    });
   });
 
   describe("SSR + hydrate()", () => {

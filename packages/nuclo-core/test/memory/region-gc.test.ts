@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render } from "../../src/render";
 import { update } from "../../src/update/update";
+import { pendingViewCount } from "../../src/region/runtime";
 import "../../src";
 
 /**
@@ -89,6 +90,20 @@ describe("real GC — region registry", () => {
     document.body.innerHTML = "";
     return refs;
   }
+
+  itGc("lets go of the entries of trees wiped by hand when no update() runs", async () => {
+    const wiped = document.body.appendChild(document.createElement("div"));
+    render(div(...Array.from({ length: 100 }, (_, i) => div(region({ id: `wiped-r${i}` }), into(`wiped-w${i}`, span("x"))))), wiped);
+    wiped.innerHTML = "";
+    await collectGarbage();
+    // A dead entry still counts as a view waiting under its id.
+    expect(pendingViewCount("wiped-w0")).toBe(1);
+
+    // Later registrations sweep what was collected, render() alone.
+    const live = document.body.appendChild(document.createElement("div"));
+    render(div(...Array.from({ length: 1000 }, (_, i) => region({ id: `live-r${i}` }))), live);
+    expect(pendingViewCount("wiped-w0")).toBe(0);
+  });
 
   itGc("collects a waiting view once its tree is dropped", async () => {
     const refs = mountWaitingAndRemove();

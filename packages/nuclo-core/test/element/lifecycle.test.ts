@@ -228,7 +228,7 @@ describe("lifecycle: on(\"mount\"/\"destroy\") and { onMount / onDestroy }", () 
     const destroyed: string[] = [];
     let items = ["a", "b", "c"];
     // The list is the *only* content of `host` — this is exactly the shape
-    // bulkClearRecords() fast-paths with a single `textContent = ""`.
+    // clearRecords() fast-paths with a single `textContent = ""`.
     render(
       div(list(() => items, (item) => span({ onDestroy: () => destroyed.push(item) }, item))),
       container,

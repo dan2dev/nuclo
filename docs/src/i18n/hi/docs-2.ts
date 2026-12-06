@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p><code>String(card)</code> और <code>card.className</code>, दोनों class name लौटाते हैं।</p>
+      <h3>Styles इस्तेमाल न करने वाले apps</h3>
+      <p>अगर आपका app <code>createCss</code>, <code>css</code>, <code>cx</code>, <code>variants</code>, <code>keyframes</code> या <code>globalStyle</code> में से किसी को भी call नहीं करता, तो अपने bundler में <code>__NUCLO_STYLE__</code> को <code>false</code> define करें। तब Nuclo ये globals skip कर देता है, और style engine bundle से बाहर हो जाता है: minify होने पर लगभग 12 KB, या gzip के बाद 4.5 KB।</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>esbuild में <code>--define:__NUCLO_STYLE__=false</code> पास करें। <code>import { css } from 'nuclo'</code> जैसे named imports फिर भी काम करते हैं। Global <code>css()</code> call करने पर <code>ReferenceError</code> आता है, हालाँकि global types में यह अब भी declared रहता है।</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>इसे <code>renderToString()</code> के बाद call करें। Render के दौरान बने rules भी इसमें आ जाते हैं।</li>
         <li>यह किसी एक page या request को नहीं, पूरे process को cover करता है, और सिर्फ बढ़ता रहता है। इसमें कोई दिक्कत नहीं, क्योंकि class names content hash हैं।</li>
         <li>इसे <code>&lt;style id="nuclo-styles"&gt;</code> में डालें। Client उसी element को reuse करता है और जो rules पहले से उसमें हैं उन्हें skip कर देता है। दूसरी id के साथ, या बिना id के, client हर rule के साथ एक नई stylesheet फिर से जोड़ देता है।</li>
-        <li>Text escape नहीं होता, इसलिए style values में untrusted input कभी न डालें।</li>
+        <li>किसी rule के अंदर आए <code>&lt;/style</code> में slash से पहले एक backslash लग जाता है, जिसे CSS उसी text की तरह पढ़ता है, इसलिए output <code>&lt;style&gt;</code> element को समय से पहले बंद नहीं कर सकता। इसके अलावा कुछ भी escape नहीं होता, इसलिए style values में untrusted input कभी न डालें।</li>
       </ul>
       <p><code>resetStyles()</code> testing के लिए helper है। यह हर rule और <code>#nuclo-styles</code> element हटा देता है। पहले बनी styles के class names तो रहते हैं, पर उनका CSS चला जाता है। इसे app या server में call न करें।</p>
       ${code("setup.test.ts", `

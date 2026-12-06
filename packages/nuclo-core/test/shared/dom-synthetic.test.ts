@@ -1,12 +1,13 @@
 /// <reference path="../../types/index.d.ts" />
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { applyModifiers } from '../../src/element/factory';
-import { insertNodesBefore, createMarkerPair } from '../../src/shared/dom';
+import { createMarkerPair } from '../../src/shared/dom';
+import { renderContentItems } from '../../src/when/runtime';
 
 /**
  * Synthetic / contrived tests to exercise difficult defensive branches:
  * 1. applyModifiers branch where produced node already has the correct parent (skips append)
- * 2. insertNodesBefore failure (parent.insertBefore throwing)
+ * 2. renderContentItems insert failure (parent.insertBefore throwing): logged, not thrown
  *
  * NOTE: These tests intentionally monkey‑patch DOM behaviors to trigger
  * guarded error branches that are unlikely in normal usage.
@@ -49,7 +50,7 @@ describe('synthetic DOM failure / defensive branch coverage', () => {
   });
 
   describe('DOM utility failure simulations', () => {
-    it('insertNodesBefore handles parent.insertBefore throwing (safeInsertBefore failure path)', () => {
+    it('renderContentItems handles parent.insertBefore throwing (logged, not thrown)', () => {
       const ref = document.createComment('ref');
       host.appendChild(ref);
       const originalInsert = host.insertBefore.bind(host);
@@ -63,20 +64,24 @@ describe('synthetic DOM failure / defensive branch coverage', () => {
       const b = document.createElement('div');
       b.textContent = 'B';
 
-      expect(() => insertNodesBefore([a, b], ref)).not.toThrow();
+      expect(() => renderContentItems([a, b], host, 0, ref)).not.toThrow();
       expect(failing).toHaveBeenCalledTimes(2);
       expect(a.parentNode).toBeNull();
       expect(b.parentNode).toBeNull();
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to insert node before reference'),
+        expect.any(Error),
+      );
 
       // restore
       (host as any).insertBefore = originalInsert;
     });
 
-    it('insertNodesBefore no-ops gracefully when nodes array empty', () => {
+    it('renderContentItems no-ops gracefully when items array empty', () => {
       const { start, end } = createMarkerPair('empty', 0);
       host.appendChild(start);
       host.appendChild(end);
-      expect(() => insertNodesBefore([], end)).not.toThrow();
+      expect(() => renderContentItems([], host, 0, end)).not.toThrow();
       expect(host.childNodes.length).toBe(2);
     });
   });
@@ -97,13 +102,13 @@ describe('synthetic DOM failure / defensive branch coverage', () => {
       n2.textContent = 'N2';
 
       // First attempt (failure)
-      insertNodesBefore([n1, n2], ref);
+      renderContentItems([n1, n2], host, 0, ref);
       expect(n1.parentNode).toBeNull();
       expect(n2.parentNode).toBeNull();
 
       // Restore and try again
       (host as any).insertBefore = originalInsert;
-      insertNodesBefore([n1, n2], ref);
+      renderContentItems([n1, n2], host, 0, ref);
       expect(n1.parentNode).toBe(host);
       expect(n2.parentNode).toBe(host);
 

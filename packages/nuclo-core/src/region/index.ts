@@ -1,11 +1,9 @@
-import { createMarker, createMarkerPair } from "../shared/dom";
+import { clearBetweenMarkers, createMarker, createMarkerPair } from "../shared/dom";
 import {
   claimChild,
   claimMarkerPair,
   isHydrating,
-  peekChild,
   runFreshAtCursor,
-  runWithoutHydration,
   setCursor,
   skipWhitespaceText,
 } from "../hydration";
@@ -30,11 +28,10 @@ function makeRuntime(
   startMarker: Comment,
   endMarker: Comment,
 ): RegionRuntime<ElementTagName> {
-  const empty = options.empty === undefined ? [] : [options.empty];
   return {
     id: options.id,
     type: options.type ?? "latest",
-    empty,
+    empty: emptyOf(options),
     startMarker,
     endMarker,
     host,
@@ -43,9 +40,23 @@ function makeRuntime(
     hidden: [],
     showingEmpty: false,
     claimCursor: null,
-    claiming: false,
     deferred: null,
   };
+}
+
+function emptyOf(options: RegionOptions): WhenContent[] {
+  return options.empty === undefined ? [] : [options.empty];
+}
+
+/**
+ * Registers a region built fresh, `empty` first: the views waiting for its id
+ * replace it. Registered first, a nested render() or update() that `empty`
+ * runs would find the start marker mounted while still detached, and drop
+ * the region.
+ */
+function fill(runtime: RegionRuntime<ElementTagName>) {
+  showEmpty(runtime);
+  registerRegion(runtime);
 }
 
 function freshRegion(
@@ -53,16 +64,12 @@ function freshRegion(
   host: ExpandedElement<ElementTagName>,
   index: number,
 ): Comment {
-  const { start, end } = createMarkerPair("region", index);
+  const { start, end } = createMarkerPair("region", index, "region-end");
   const parent = host as unknown as Node & ParentNode;
   parent.appendChild(start);
   parent.appendChild(end);
 
-  const runtime = makeRuntime(options, host, index, start, end);
-  // `empty` first: registering drains the views that were waiting for this
-  // id, and the first of them replaces it.
-  showEmpty(runtime);
-  registerRegion(runtime);
+  fill(makeRuntime(options, host, index, start, end));
   return start;
 }
 
@@ -92,16 +99,14 @@ function hydrateRegion(
   const live = liveRegionAt(start, end);
   if (live && (live.id !== options.id || live.type !== (options.type ?? "latest"))) {
     dropRegion(live);
-    const runtime = makeRuntime(options, host, index, start, end);
-    runWithoutHydration(() => {
-      showEmpty(runtime);
-      registerRegion(runtime);
-    });
+    // What the dropped region showed is stale: the new one starts empty.
+    clearBetweenMarkers(start, end);
+    fill(makeRuntime(options, host, index, start, end));
     return start;
   }
   if (live) {
     live.type = options.type ?? "latest";
-    live.empty = options.empty === undefined ? [] : [options.empty];
+    live.empty = emptyOf(options);
     live.host = host;
     live.index = index;
     if (live.showingEmpty) reclaimEmpty(live);
@@ -110,12 +115,11 @@ function hydrateRegion(
 
   const runtime = makeRuntime(options, host, index, start, end);
   if (pair.recreated) {
-    showEmpty(runtime);
-    registerRegion(runtime);
+    fill(runtime);
     return start;
   }
 
-  runtime.claiming = true;
+  // Claiming: at worst the cursor is the end marker, which follows the start.
   runtime.claimCursor = start.nextSibling;
   // `-v0` means the server had no views either and what sits between the
   // markers is the `empty` content — claim it rather than rebuild it. Before
@@ -165,8 +169,7 @@ export function region(options: RegionOptions): MarkerModifier {
 
 /** Claims the `<!--view-N-->` anchor the server left at the cursor, if any. */
 function claimAnchor(parent: Node): Comment | null {
-  skipWhitespaceText(parent);
-  const next = peekChild(parent);
+  const next = skipWhitespaceText(parent);
   if (!next || next.nodeType !== 8 || !next.textContent?.startsWith("view-")) return null;
   claimChild(parent);
   return next as Comment;
@@ -225,7 +228,7 @@ export function into(
       content: items,
       anchor,
       region: null,
-      pendingRef: null,
+      ref: null,
       first: null,
       last: null,
     }));

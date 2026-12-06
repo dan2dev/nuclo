@@ -182,7 +182,7 @@ render(Card, document.body)
         <li><code>div(isAdmin &amp;&amp; span('Admin'))</code> 在条件为假时会渲染出 "false" 文本。正确的写法是 <code>div(when(() =&gt; isAdmin, span('Admin')))</code>。</li>
         <li>数组不能直接当子节点，得先展开：<code>ul(...names.map((n) =&gt; li(n)))</code>。如果列表会变，就交给 <code>list()</code>。</li>
         <li>和标签同名的局部变量会把构建函数 shadow 掉。比如在 <code>function Row(label: string)</code> 里，<code>label(...)</code> 就调用不了了。<code>label</code>、<code>title</code>、<code>data</code>、<code>p</code>、<code>a</code>、<code>i</code> 这类变量名，记得换个叫法。</li>
-        <li>浏览器会把每个带 <code>id</code> 的元素自动暴露成全局变量。如果页面在 Nuclo 加载之前就已经有 <code>&lt;main id="main"&gt;</code>，Nuclo 不会覆盖这个全局变量，结果 <code>main(...)</code> 就会抛出 <code>TypeError</code>。换个 id 就能避开。</li>
+        <li>浏览器会把每个带 <code>id</code> 的元素自动暴露成全局变量。不过构建函数的优先级更高：即使页面上有 <code>&lt;main id="main"&gt;</code>，<code>main(...)</code> 也依然是构建函数。要拿到那个元素，请用 <code>document.getElementById('main')</code>。</li>
       </ul>
       <h3>自定义 modifier</h3>
       <p>只要函数声明了至少一个参数，它就会在元素构建期间按参数出现的顺序执行一次。第一个参数是元素本身；第二个是内部索引，别去依赖它。返回字符串或数字时，结果会变成文本；返回 <code>Node</code> 就会被 append；返回对象则当作属性应用。</p>
@@ -308,7 +308,7 @@ const search = input({
 `)}
       <ul>
         <li>TypeScript 会根据键名和元素自动推断事件类型，<code>e.currentTarget</code> 和 <code>this</code> 指向的都是该元素。</li>
-        <li>Nuclo 设置的是原生 property，<code>onClick</code> 实际就是 <code>el.onclick</code>。因此每种事件只能挂一个处理器，后写的 <code>onClick</code> 会顶掉前一个。</li>
+        <li>Nuclo 设置的是原生 property，<code>onClick</code> 实际就是 <code>el.onclick</code>。因此每种事件只能挂一个处理器，后写的 <code>onClick</code> 会顶掉前一个。不过在有两个及以上 item 的 <code>list()</code> 里，大多数行的处理器并不在 <code>el.onclick</code> 上：列表的父元素上每种事件类型各有一个捕获监听器，由它找到处理器；等事件到达处理器自己的元素时，再由该元素上的一个监听器来执行它。见<a href="#api-list">行里的事件处理器</a>。</li>
         <li><code>onDoubleClick</code> 与 <code>onDblClick</code> 都对应 <code>dblclick</code>。小写的 <code>onclick</code> 这种写法会触发类型错误。</li>
         <li>不在已知事件列表里的名字，会按小写形式去监听：<code>onMyEvent</code> 监听的就是 <code>"myevent"</code>。</li>
         <li>处理器里抛出的错误不会被 Nuclo 捕获。</li>
@@ -608,6 +608,15 @@ update() // same <li>, its class is now "done"
       <p>任何 iterable 都行：数组、<code>Set</code>、generator、<code>map.values()</code> 都可以。每次返回同一个数组或 <code>Set</code> 完全没问题。但迭代器（比如 generator 或 <code>map.values()</code>）遍历一遍就耗尽了，所以每次调用 <code>items()</code> 时都要重新创建。直接遍历 <code>Map</code> 的话，每次产生的 <code>[key, value]</code> 数组都是新对象，会导致所有行被重建，请改用 <code>map.values()</code>。</p>
       <h3>位置</h3>
       <p>这些行就出现在 <code>list()</code> 在兄弟节点中所处的位置，夹在两个注释标记之间，父元素的其他子节点不受影响。在 SVG 构建器内部，<code>list()</code> 同样可用。</p>
+      <h3>行里的事件处理器</h3>
+      <p>一旦 <code>list()</code> 有了两个及以上的 item，只要可行，它就会用模板来构建行，而这些行大多不会把 <code>on*</code> 处理器留在自己的元素上，所以一千行不会带来几千个处理器的开销。列表的父元素上，每种事件类型各有一个捕获监听器，负责找出某个事件将会到达的那些处理器。随后，事件到达处理器自己的元素时，会在那里遇到一个监听器，处理器就由这个监听器来执行。<code>this</code>、<code>e.currentTarget</code>、<code>e.eventPhase</code>、<code>stopPropagation()</code>、<code>return false</code>、抛出的错误，以及与其他元素上的监听器之间的先后顺序，表现都和直接挂在元素上的处理器一样。不同之处在于：</p>
+      <ul>
+        <li>在自己的元素上，处理器会排在你的代码给这个元素添加的监听器之后执行，所以只要其中某个监听器调用了 <code>stopImmediatePropagation()</code>，处理器也就不会执行了。</li>
+        <li>读取 <code>el.onclick</code> 得到的是 <code>null</code>，把它设为 <code>null</code> 也移除不了处理器。如果往那里设一个函数，执行的就是这个函数而不是处理器，直到 <code>el.onclick</code> 重新变回 <code>null</code> 为止。想停用某个处理器，就让它去检查状态里的一个标志：对于保留下来的行，<code>update()</code> 不会改动它的处理器。</li>
+        <li>处理器所在的元素是按它在行里的位置找到的：从行的下一层直到这个元素，逐层看标签，以及在同标签兄弟节点中排第几。手动移动、添加或移除一个元素，可能会改变这些位置，受影响的是它后面同标签的兄弟节点，以及位置发生变化的元素内部的所有内容。每个元素拿到的，都是它此时所处位置对应的处理器，不管这个位置是在它原来的行里，还是在另一行里。比如在 <code>tr(td(a(...)), td(a(...)))</code> 这样的行里，手动在这些单元格前面插入一个 <code>td</code>，第一个链接就会拿到第二个链接的处理器，而第二个链接什么也拿不到。被移出这些行的元素拿不到任何处理器；一行如果不再是容纳列表注释标记的那个元素的直接子节点，它自己的处理器一个都不会执行。如果你的代码把列表的节点包进了列表父元素内部的某个元素里，列表的处理器依然有效。而被移出那个父元素的列表，在放回去之前，它的行里那些没有留在元素上的处理器一个都不会执行，之后新增的行也一样；不过只要列表还在文档里，<code>update()</code> 就会照常更新它。</li>
+        <li>用模板构建的行，在 <code>outerHTML</code> 里输出的属性顺序，可能和同一行单独构建时不一样。</li>
+      </ul>
+      <p>在列表第一次有两个 item 之前，行都按普通方式构建，处理器就挂在各自的元素上。所以一个始终只有一个 item 的 <code>list()</code>，比如父页面的 <code>outlet()</code>，永远不会共享监听器。<code>router.outlet()</code> 里每个打开的层各占一行，所以用 <code>push()</code> 打开的层，它的页面可以共享监听器。从那以后，后来出现的、和那个页面结构相同的页面也可以共享，哪怕它是由 <code>go()</code> 或链接显示、作为 outlet 唯一一行的基础页面，直到 outlet 构建出一个结构不同的页面为止。结构不同的行，或者你用 <code>null</code> 跳过的 item，都会关掉模板：此后行都按普通方式构建，处理器挂在各自的元素上，直到 <code>forceUpdate()</code> 重建这个列表为止。一行只要含有 <code>when()</code>、<code>on()</code> modifier、元素上没有对应 property 的事件的处理器（比如 <code>onMyEvent</code>），或者 touch、wheel、带 <code>webkit</code> 前缀的事件的处理器，就会把它所有的处理器都留在各自的元素上。<code>hydrate()</code> 接管的行、<code>forceUpdate()</code> 重建的行，以及直接构建进 <code>DocumentFragment</code>（shadow root 除外）的列表的行，也是如此。</p>
     `,
       },
       {
@@ -811,17 +820,19 @@ forceUpdate() // same <h1> element, now "Olá"
 `)}
     `,
         afterContent: `
-      <p>不传参数时，<code>forceUpdate()</code> 会重建所有以 <code>render(App)</code> 或 <code>hydrate(App)</code> 渲染的根，而以 <code>render(App())</code> 渲染的根会被跳过。某个组件抛错时，错误会被记录，对应的根保留旧 DOM；如果是在应用新构建结果的途中才抛错，同样只记录，已经更新的部分不会回滚。</p>
+      <p>不传参数时，<code>forceUpdate()</code> 会重建所有以 <code>render(App)</code> 或 <code>hydrate(App)</code> 渲染、并且位于文档中的元素根。如果它运行时某个根不在文档里，这个根就会被跳过，之后不传参数的调用也都会跳过它，哪怕你后来把它挂到了文档上。以 <code>render(App())</code> 渲染的根会被跳过。某个组件抛错时，错误会被记录，对应的根保留旧 DOM；如果是在应用新构建结果的途中才抛错，同样只记录，已经更新的部分不会回滚。</p>
       <h3>哪些保留，哪些改变</h3>
       <ul>
-        <li>子节点按顺序、按标签一一对应。对上的元素会被复用，所以焦点和用户已输入的值都还在，<code>onMount</code> 钩子也不会再跑一次。一旦某个子节点的标签对不上，它以及后面所有的兄弟节点都会重新构建。</li>
+        <li>子节点按顺序一一对应：每个新子节点都会拿去和第一个还没被复用的旧子节点比较，这个旧子节点可能是元素、文本，也可能是 <code>when()</code> 或 <code>list()</code> 这样的块。元素和标签相同的元素对得上，文本和任意文本都对得上，块和同一种块对得上。对于元素和块，只含空白的文本会被跳过。对上的元素会被复用，所以焦点还在，用户已输入的值也还在（除非新构建设置了 <code>value</code>），<code>onMount</code> 钩子也不会再跑一次。对不上的子节点会重新构建，而同一个旧子节点会接着和下一个新子节点比较。所以插入一个子节点时，它后面的元素都会保留，除非插入的是一个元素，并且和紧跟在它后面的那个子节点标签相同。移除一个子节点（哪怕只是 <code>error ? 'Invalid: ' : null</code> 这样的文本），或者把它换成一个对不上的子节点，都会让它后面的元素重新构建。在标签重复的地方，比如一排输入框，元素不会重建，而是会错位：一个元素可能被复用给另一个子节点，并带着它原有的焦点、已输入的值和钩子。想添加或移除一个子节点又不影响它后面的子节点，就把它包进 <code>when()</code> 里。</li>
         <li>文本、属性、class、样式、监听器、<code>when()</code> 分支以及 <code>list()</code> 的行，全都以新的构建结果为准。</li>
+        <li>对于 <code>src</code>（<code>&lt;img&gt;</code> 上的除外）、<code>srcdoc</code>、<code>&lt;object&gt;</code> 的 <code>data</code>、SVG 属性，以及没有同名 property 的属性（比如 <code>data-*</code> 和 <code>aria-*</code>），已经就位的值不会再写一遍，所以被复用、且 <code>src</code> 没有变化的 <code>&lt;iframe&gt;</code> 或 <code>&lt;video&gt;</code> 不会重新加载；而像上面说的那样被重新构建的，则会重新加载。其他 property，比如 <code>title</code> 或 <code>value</code>，则会再写一遍。<code>&lt;img&gt;</code> 的 <code>src</code> 也会重新设置，这会让它的 <code>load</code> 事件再触发一次。</li>
         <li>新增的元素会被创建，并触发 <code>onMount</code> 钩子；新构建里不再出现的元素会被移除，并触发 <code>onDestroy</code> 钩子。</li>
         <li><code>list()</code> 的行也是按位置而不是按 item 对应，所以被复用的行元素，最终显示的可能是另一个 item。</li>
         <li>新构建里不再设置的属性，不会被清除。</li>
       </ul>
       <div class="docs-callout"><strong>注意：</strong>声明在组件函数内部的状态会被重置，因为函数会重新执行一遍。需要保留的状态，请放到组件外面。</div>
-      <p><strong>显式写法。</strong><code>forceUpdate(App(), parent)</code> 会重建 <code>parent</code> 里的一棵树并返回它的根，但不会把这个根登记下来供以后的调用使用。和 <code>hydrate()</code> 一样，它要求根是 <code>parent</code> 的第一个节点；如果第一个节点的标签不一样，就直接替换掉。</p>
+      <p><strong>显式写法。</strong><code>forceUpdate(App(), parent)</code> 会重建 <code>parent</code> 里的一棵树并返回它的根。它从 <code>render()</code> 或 <code>hydrate()</code> 留在 <code>parent</code> 里的那个根开始。根周围的节点（比如 <code>&lt;script&gt;</code>）不会被动到，标签变了的根则会被原地替换。同一个父元素里有多个根时，它只能靠标签来区分：从第一个与新根标签相同的根开始，如果没有哪个根是这个标签，就从第一个根开始，所以它重建或替换的可能不是你想要的那个根。这类根请用不带参数的 <code>forceUpdate()</code> 来重建，或者给每个根各配一个父元素。显式写法从不登记根，也不会挪动已有的登记。来自 <code>render(App)</code> 或 <code>hydrate(App)</code>、标签没变的根仍然处于登记状态，所以不带参数的 <code>forceUpdate()</code> 还是会用 <code>App</code> 重建它，哪怕你在这里传的是另一棵树。标签变了的根会被替换成一个没有登记的根，于是不带参数的 <code>forceUpdate()</code> 就不再重建这棵树了。</p>
+      <p>不是标签构建函数直接产出的树，比如 <code>when()</code>、<code>list()</code>、<code>region()</code> 或 <code>into()</code> 根，或者你自己写的 <code>NodeModFn</code>（哪怕它调用了 <code>div()</code>），以及父元素里没有 <code>render()</code> 或 <code>hydrate()</code> 留下的根的情况（比如还没水合的服务端 HTML），都会从父元素第一个不是空白的子节点开始遍历。和 <code>hydrate()</code> 一样，树必须排在那里的最前面。如果排在最前面的是别的节点，哪怕只是一个 <code>&lt;script&gt;</code>，新树也会在那个节点处构建（根是元素时会替换掉那个节点），而旧树原样留着，于是应用会出现两份。如果那个节点是另一个同类的根，比如同一个父元素里的第二个 <code>when()</code> 根，新树就会把它接管过来，那个根也就丢了，所以这类根请各配一个父元素。对于 <code>into()</code> 根，其他任何节点都不会被动到，但新内容只会在区域里待到下一次 <code>update()</code>，届时会被移除。不带参数的 <code>forceUpdate()</code> 会跳过 <code>render(App)</code> 或 <code>hydrate(App)</code> 渲染出的 <code>when()</code>、<code>list()</code>、<code>region()</code> 或 <code>into()</code> 根：这两个函数只登记元素根。</p>
       <p>在服务端，<code>forceUpdate()</code> 是空操作。</p>
     `,
       },
@@ -848,7 +859,7 @@ render(App, document.getElementById('app')!)
         <li>它只会追加，不会清空 <code>parent</code>，所以调用两次就会出现两份。</li>
         <li><code>render()</code> 返回时，树里所有的 <code>onMount</code> 都已经执行完了。</li>
         <li>请渲染到已经在文档里的元素中，原因见 <a href="#api-update"><code>update()</code></a>。</li>
-        <li>根必须是一个元素，比如 <code>div(...)</code>，不能是 <code>when()</code> 或 <code>list()</code>。</li>
+        <li>根最好是一个元素，比如 <code>div(...)</code>。<code>when()</code>、<code>list()</code>、<code>region()</code> 或 <code>into()</code> 作为根也能渲染和更新，但这时 <code>render()</code> 返回的是一个注释，而不是元素，而且不带参数的 <code>forceUpdate()</code> 永远不会重建它。</li>
         <li><code>index</code> 是内部参数，并不决定元素插入的位置，直接省略就好。</li>
       </ul>
       <p>以 <code>render(App)</code> 形式传入的组件必须没有参数：必选参数会报类型错误；可选参数虽然能通过类型检查，但 <code>render()</code> 在运行时会抛错。需要 props 的组件，请外面再包一层：</p>
@@ -872,6 +883,7 @@ hydrate(App, document.getElementById('root')!)
 `)}
       <ul>
         <li>客户端要用和服务端同一个组件、同一份数据。</li>
+        <li>对于 <code>src</code>（<code>&lt;img&gt;</code> 上的除外）、<code>srcdoc</code>、<code>&lt;object&gt;</code> 的 <code>data</code>、SVG 属性，以及没有同名 property 的属性（比如 <code>data-*</code> 和 <code>aria-*</code>），服务端 HTML 里已有的值不会再写一遍。所以服务端渲染出来的 <code>&lt;iframe&gt;</code> 或 <code>&lt;video&gt;</code> 不会重新加载，而 <code>hydrate()</code> 给它挂上的处理器，比如 <code>&lt;iframe&gt;</code> 的 <code>onLoad</code> 或 <code>&lt;video&gt;</code> 的 <code>onLoadedData</code>，只会响应 <code>hydrate()</code> 之后才触发的事件。其他 property，比如 <code>title</code>、<code>value</code> 或 <code>checked</code>，则会再写一遍。所以如果构建里设置了 <code>value</code>，在 <code>hydrate()</code> 运行之前往服务端渲染的输入框里输入的文字就会被替换掉，哪怕这个值正是服务端渲染的那个；构建里的 <code>checked</code> 也会把在那之前勾上的复选框重置。</li>
         <li>hydrate 到一个专用容器里。应用的根必须是容器的第一个节点，前面有空白字符无妨。如果第一个节点是别的东西，Nuclo 会把它替换掉，而服务端渲染的那一份会原样留着。</li>
         <li>和 <code>render()</code> 一样，请传 <code>App</code> 而不是 <code>App()</code>，这样 <code>forceUpdate()</code> 之后才能重建这个根。<code>App</code> 必须没有参数；带可选参数的话，<code>hydrate()</code> 会悄无声息地什么都不挂。需要 props 的组件请外面包一层：<code>hydrate(() =&gt; Page(props), root)</code>。</li>
         <li>没有服务端 HTML 的话，就用 <code>render()</code>。</li>
@@ -934,7 +946,7 @@ hydrate(App, document.getElementById('root')!)
         <li>服务端别调用 <code>render()</code>，它会往共享的 <code>document.body</code> 里追加内容。</li>
       </ul>
       <h3><code>renderToString()</code></h3>
-      <p>可以接收构建器（<code>App()</code>）、组件（<code>App</code>）或 DOM 节点；<code>null</code> 和 <code>undefined</code> 返回 <code>""</code>。根必须是一个元素。以 <code>renderToString(Page)</code> 形式传入的组件必须没有参数，需要数据的组件请传 <code>Page(user)</code>。</p>
+      <p>可以接收构建器（<code>App()</code>）、组件（<code>App</code>）或 DOM 节点；<code>null</code> 和 <code>undefined</code> 返回 <code>""</code>。根必须是一个元素：<code>when()</code>、<code>list()</code>、<code>region()</code> 或 <code>into()</code> 作为根时，只会返回一个注释，不含根里的内容，也不会记录任何信息。以 <code>renderToString(Page)</code> 形式传入的组件必须没有参数，需要数据的组件请传 <code>Page(user)</code>。</p>
       ${code("example.ts", `
 renderToString(p('Hello'))
 // '<p><!-- text-0 -->Hello</p>'

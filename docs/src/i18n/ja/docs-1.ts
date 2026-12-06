@@ -182,7 +182,7 @@ render(Card, document.body)
         <li><code>div(isAdmin &amp;&amp; span('Admin'))</code> は "false" という文字が画面に出てしまいます。<code>div(when(() =&gt; isAdmin, span('Admin')))</code> と書きましょう。</li>
         <li>配列はそのままでは子要素になりません。スプレッドして渡します: <code>ul(...names.map((n) =&gt; li(n)))</code>。中身が変わるリストには <code>list()</code> を使います。</li>
         <li>タグ名と同じ名前のローカル変数は、ビルダーをシャドウイングします。たとえば <code>function Row(label: string)</code> の中では <code>label(...)</code> を呼べません。<code>label</code>、<code>title</code>、<code>data</code>、<code>p</code>、<code>a</code>、<code>i</code> といった名前の変数は、別名にしておきましょう。</li>
-        <li>ブラウザーは <code>id</code> を持つ要素を、すべてグローバル変数として公開します。Nuclo が読み込まれる時点で、ページ上にすでに <code>&lt;main id="main"&gt;</code> があると、Nuclo はそのグローバルを上書きしません。結果、<code>main(...)</code> が <code>TypeError</code> になります。id は別の名前にしてください。</li>
+        <li>ブラウザーは <code>id</code> を持つ要素を、すべてグローバル変数として公開します。ただし、優先されるのはビルダーです。ページに <code>&lt;main id="main"&gt;</code> があっても、<code>main(...)</code> はビルダーのままです。その要素を取得するには <code>document.getElementById('main')</code> を使います。</li>
       </ul>
       <h3>カスタムモディファイア</h3>
       <p>パラメーターを 1 つ以上宣言した関数は、要素の構築中に、引数の並び順どおり 1 回だけ実行されます。第 1 引数は要素です。第 2 引数は内部用のインデックスなので、当てにしないでください。戻り値が文字列か数値ならテキストになり、<code>Node</code> なら子として追加され、オブジェクトなら属性として適用されます。</p>
@@ -308,7 +308,7 @@ const search = input({
 `)}
       <ul>
         <li>イベントの型は、キーと要素から TypeScript が推論してくれます。<code>e.currentTarget</code> も <code>this</code> も、その要素を指します。</li>
-        <li>裏ではネイティブのプロパティに代入しているので、<code>onClick</code> は <code>el.onclick</code> になります。つまりイベントごとにハンドラーは 1 つだけで、後から書いた <code>onClick</code> が先のものを置き換えます。</li>
+        <li>裏ではネイティブのプロパティに代入しているので、<code>onClick</code> は <code>el.onclick</code> になります。つまりイベントごとにハンドラーは 1 つだけで、後から書いた <code>onClick</code> が先のものを置き換えます。ただし、アイテムが 2 つ以上ある <code>list()</code> では、ほとんどの行でハンドラーは <code>el.onclick</code> に置かれません。リストの親要素には、イベントの種類ごとにキャプチャーフェーズのリスナーが 1 つずつあり、それがハンドラーを見つけます。ハンドラーは、イベントが自分の要素に届いたときに、その要素のリスナーから実行されます。<a href="#api-list">行のイベントハンドラー</a>を参照してください。</li>
         <li><code>onDoubleClick</code> と <code>onDblClick</code> は、どちらも <code>dblclick</code> のことです。<code>onclick</code> のような小文字のキーは型エラーになります。</li>
         <li>既知のイベントでなければ、小文字にした名前で購読します: <code>onMyEvent</code> は <code>"myevent"</code> をリッスンします。</li>
         <li>ハンドラー内で投げられたエラーは、Nuclo ではキャッチされません。</li>
@@ -608,6 +608,15 @@ update() // same <li>, its class is now "done"
       <p>イテラブルなら何でも渡せます。配列、<code>Set</code>、ジェネレーター、<code>map.values()</code> など。毎回同じ配列や <code>Set</code> を返しても問題ありません。ただしジェネレーターや <code>map.values()</code> のようなイテレーターは 1 回の更新で使い切られるので、<code>items()</code> の中で呼び出しごとに作ってください。<code>Map</code> をそのままイテレートすると、毎回新しい <code>[key, value]</code> 配列が生まれ、全行が作り直されます。<code>map.values()</code> を使いましょう。</p>
       <h3>配置</h3>
       <p>行は、兄弟要素の中で <code>list()</code> を置いた位置に、2 つのコメントマーカーに挟まれて並びます。親の他の子要素には干渉しません。SVG ビルダーの中でも使えます。</p>
+      <h3>行のイベントハンドラー</h3>
+      <p><code>list()</code> は、アイテムが 2 つ以上になると、可能な場合はテンプレートから行を組み立てます。そうした行のほとんどは、<code>on*</code> ハンドラーを自分の要素に置きません。そのため、1,000 行あっても何千ものハンドラーを抱えることはありません。リストの親要素には、イベントの種類ごとに 1 つずつキャプチャーフェーズのリスナーが置かれ、そのイベントがこれから届くハンドラーを見つけ出します。そして各ハンドラーは、イベントがハンドラー自身の要素に届いたときに、その要素のリスナーから実行されます。<code>this</code>、<code>e.currentTarget</code>、<code>e.eventPhase</code>、<code>stopPropagation()</code>、<code>return false</code>、投げられたエラー、ほかの要素のリスナーとの実行順は、要素自身に付いたハンドラーの場合と変わりません。異なるのは次の点です。</p>
+      <ul>
+        <li>ハンドラーは自分の要素の上で、アプリのコードがその要素に追加したリスナーよりあとに実行されます。そのため、それらのリスナーのどれかで <code>stopImmediatePropagation()</code> を呼ぶと、ハンドラーも実行されません。</li>
+        <li><code>el.onclick</code> を読むと <code>null</code> が返り、<code>null</code> を代入してもハンドラーは外れません。そこに関数を代入すると、<code>el.onclick</code> が再び <code>null</code> になるまで、ハンドラーの代わりにその関数が実行されます。ハンドラーを無効にしたいときは、ハンドラーの中で state のフラグを確認するようにしてください。<code>update()</code> は、保持した行のハンドラーを変更しないからです。</li>
+        <li>ハンドラーを持つ要素は、行の中での位置によって見つけ出されます。位置とは、行の下からその要素に至るまでの各階層における、タグと、同じタグを持つ兄弟の中での順番のことです。要素を自分で移動・追加・削除すると、この位置が変わることがあります。変わるのは、その要素より後ろにある同じタグの兄弟と、位置が変わった要素の内側にあるすべての要素の位置です。各要素は、自分の行であれ別の行であれ、そのとき占めている位置のハンドラーを受け取ります。たとえば <code>tr(td(a(...)), td(a(...)))</code> という行で、セルの前に <code>td</code> を自分で挿入すると、1 つ目のリンクには 2 つ目のリンクのハンドラーが付き、2 つ目のリンクにはどのハンドラーも付きません。行の外へ移した要素にもハンドラーは付きません。また、リストのコメントマーカーがある要素の直接の子でなくなった行は、自分のハンドラーを 1 つも実行しません。アプリのコードで、リストのノードをリストの親の内側にある要素で包んだ場合は、そのリストのハンドラーは保たれます。一方、その親の外へ移したリストは、親の中に戻すまで、あとから追加された行も含め、行が自分の要素に置いていないハンドラーを 1 つも実行しません。その間も、リストがドキュメント内にとどまっていれば、<code>update()</code> はリストを更新し続けます。</li>
+        <li>テンプレートから作られた行の属性は、<code>outerHTML</code> で取り出すと、同じ行を単独で組み立てた場合とは違う順番で出てくることがあります。</li>
+      </ul>
+      <p>リストのアイテムが初めて 2 つになるまでは、行はふつうの方法で組み立てられ、ハンドラーもそれぞれの要素に置かれます。そのため、親ページの <code>outlet()</code> のように、アイテムが常に 1 つしかない <code>list()</code> がリスナーを共有することはありません。<code>router.outlet()</code> は開いているレイヤーごとに 1 行を持つので、<code>push()</code> で開いたレイヤーのページはリスナーを共有することがあります。それ以降は、outlet が別の構造のページを組み立てるまで、そのページと同じ構造を持つ後続のページも共有することがあります。<code>go()</code> やリンクによって outlet のただ 1 つの行として表示されるベースページでも同じです。別の構造の行や、<code>null</code> で飛ばしたアイテムがあると、テンプレートは無効になります。そこから先は、<code>forceUpdate()</code> がリストを作り直すまで、行はふつうの方法で組み立てられ、ハンドラーもそれぞれの要素に置かれます。<code>when()</code>、<code>on()</code> モディファイア、要素に対応するプロパティがないイベントのハンドラー（<code>onMyEvent</code> など）、タッチ・ホイール・<code>webkit</code> プレフィックス付きのイベントのハンドラーのいずれかを持つ行は、すべてのハンドラーを自分の要素に置いたままにします。<code>hydrate()</code> が引き継いだ行、<code>forceUpdate()</code> が作り直した行、シャドウルート以外の <code>DocumentFragment</code> に直接組み立てられたリストの行も同様です。</p>
     `,
       },
       {
@@ -811,17 +820,19 @@ forceUpdate() // same <h1> element, now "Olá"
 `)}
     `,
         afterContent: `
-      <p>引数なしの <code>forceUpdate()</code> は、<code>render(App)</code> や <code>hydrate(App)</code> で描画したルートをすべて再構築します。<code>render(App())</code> で描画したルートは対象外です。コンポーネントが例外を投げた場合は、エラーがログに出て、そのルートは以前の DOM のままになります。新しいビルドを適用している途中で例外が出たときもログには出ますが、すでにパッチ済みの部分は戻りません。</p>
+      <p>引数なしの <code>forceUpdate()</code> は、<code>render(App)</code> や <code>hydrate(App)</code> で描画したルートのうち、要素であってドキュメント内にあるものを、すべて再構築します。実行時にドキュメント内にないルートは飛ばされます。そのルートは、あとからドキュメントに追加したとしても、以降の引数なしの呼び出しで飛ばされ続けます。<code>render(App())</code> で描画したルートは対象外です。コンポーネントが例外を投げた場合は、エラーがログに出て、そのルートは以前の DOM のままになります。新しいビルドを適用している途中で例外が出たときもログには出ますが、すでにパッチ済みの部分は戻りません。</p>
       <h3>残るものと変わるもの</h3>
       <ul>
-        <li>子要素は、先頭から順にタグで突き合わされます。一致した要素は再利用されるので、フォーカスや入力済みの値は残り、<code>onMount</code> フックも再実行されません。タグが食い違った子要素が出た時点で、その要素とそれ以降の兄弟はすべて新しく作り直されます。</li>
+        <li>子は先頭から順に突き合わされます。新しい子はそれぞれ、まだ再利用されていない古い子のうち最初のものと比べられます。この古い子は、要素のことも、テキストのことも、<code>when()</code> や <code>list()</code> のようなブロックのこともあります。要素は同じタグの要素と一致し、テキストはどのテキストとも一致し、ブロックは同じ種類のブロックと一致します。要素とブロックは、空白だけのテキストを読み飛ばします。一致した要素は再利用されるので、フォーカスは残り、入力済みの値もビルドが <code>value</code> を設定しない限り残ります。<code>onMount</code> フックも再実行されません。一致しなかった子は新しく作られ、同じ古い子が次の子と比べられます。そのため、子を挿入しても、それが次の子と同じタグの要素でない限り、その後ろの要素は保たれます。子を削除したり（<code>error ? 'Invalid: ' : null</code> のようなテキストであっても）、一致しない子に置き換えたりすると、その後ろの要素は作り直されます。入力欄が並んだ行のようにタグが繰り返される場所では、作り直される代わりに要素がずれていきます。つまり、ある要素が別の子のために再利用され、それまで持っていたフォーカス、入力済みの値、フックをそのまま引き継ぐことがあります。後ろの子に手を付けずに子を追加・削除したいときは、その子を <code>when()</code> で包んでください。</li>
         <li>テキスト、属性、クラス、スタイル、リスナー、<code>when()</code> のブランチ、<code>list()</code> の行は、新しいビルドの内容に揃えられます。</li>
+        <li><code>src</code>（<code>&lt;img&gt;</code> を除く）、<code>srcdoc</code>、<code>&lt;object&gt;</code> の <code>data</code>、SVG の属性、そして <code>data-*</code> や <code>aria-*</code> のように同名のプロパティを持たない属性は、すでに同じ値が入っていれば書き込み直されません。そのため、再利用された <code>&lt;iframe&gt;</code> や <code>&lt;video&gt;</code> は、<code>src</code> が変わっていなければ再読み込みされません。上で説明したように作り直されたものは、もう一度読み込まれます。<code>title</code> や <code>value</code> のような、それ以外のプロパティは書き込み直されます。<code>&lt;img&gt;</code> の <code>src</code> も設定し直されるので、その <code>load</code> イベントがもう一度発火します。</li>
         <li>新しく作られた要素では <code>onMount</code> フックが走ります。新しいビルドで作られなくなった要素は取り除かれ、<code>onDestroy</code> フックが走ります。</li>
         <li><code>list()</code> の行もアイテムではなく位置で突き合わされるため、再利用された行の要素が別のアイテムを表示することがあります。</li>
         <li>新しいビルドで設定されなくなった属性は、取り除かれません。</li>
       </ul>
       <div class="docs-callout"><strong>注意:</strong> コンポーネント関数の内側で宣言した state は、関数が再実行されるたびにリセットされます。残したい state は、コンポーネントの外に置いてください。</div>
-      <p><strong>明示的な形式。</strong><code>forceUpdate(App(), parent)</code> は、<code>parent</code> の中にある 1 つのツリーを再構築して、そのルートを返します。次回以降の呼び出しのためにルートが登録されることはありません。<code>hydrate()</code> と同じく、ルートは <code>parent</code> の最初のノードである前提です。最初のノードのタグが違えば、そのノードごと置き換えられます。</p>
+      <p><strong>明示的な形式。</strong><code>forceUpdate(App(), parent)</code> は、<code>parent</code> の中にある 1 つのツリーを再構築して、そのルートを返します。始点は、<code>parent</code> にある、<code>render()</code> や <code>hydrate()</code> によるルートです。<code>&lt;script&gt;</code> のような周囲のノードには手を付けず、タグが変わったルートはその場で置き換えます。1 つの親に複数のルートがあると、それらを見分ける手がかりはタグしかありません。新しいルートと同じタグを持つ最初のルートから始め、そのタグのルートがなければ最初のルートから始めるため、違うルートを再構築したり置き換えたりしてしまうことがあります。そうしたルートは、引数なしの <code>forceUpdate()</code> で再構築するか、ルートごとに専用の親を用意してください。明示的な形式は、ルートを登録することも、登録を移すこともありません。<code>render(App)</code> や <code>hydrate(App)</code> で作ったルートは、タグが変わらなければ登録されたままなので、ここで別のツリーを渡したとしても、引数なしの <code>forceUpdate()</code> はそのルートを再び <code>App</code> から再構築します。タグが変わったルートは、登録されていないルートに置き換えられるので、引数なしの <code>forceUpdate()</code> はそのツリーを再構築しなくなります。</p>
+      <p><code>when()</code>、<code>list()</code>、<code>region()</code>、<code>into()</code> のルートや、自分で書いた <code>NodeModFn</code>（<code>div()</code> を呼び出すものであっても）のように、タグビルダーそのものの戻り値ではないツリーを渡した場合と、ハイドレーション前のサーバー HTML のように <code>render()</code> や <code>hydrate()</code> によるルートを持たない親の場合は、親の子のうち空白ではない最初のノードからたどります。<code>hydrate()</code> と同じく、そこではツリーが先頭になければなりません。別のノードが先にあると、それが <code>&lt;script&gt;</code> であっても、新しいツリーはそのノードの位置に組み立てられ（ルートが要素なら、そのノードは置き換えられます）、古いツリーも残るため、アプリが 2 つ表示されてしまいます。そのノードが、同じ親にある 2 つ目の <code>when()</code> のルートのような同じ種類の別のルートだった場合は、新しいツリーがそれを乗っ取り、そのルートは失われてしまうので、そうしたルートにはそれぞれ専用の親を用意してください。<code>into()</code> のルートなら、ほかのノードには一切手を付けませんが、新しい中身がリージョンにとどまるのは次の <code>update()</code> までで、その <code>update()</code> が中身を取り除きます。引数なしの <code>forceUpdate()</code> は、<code>render(App)</code> や <code>hydrate(App)</code> で作った <code>when()</code>、<code>list()</code>、<code>region()</code>、<code>into()</code> のルートを飛ばします。どちらも、ルートが要素の場合しか登録しないためです。</p>
       <p>サーバー上では、<code>forceUpdate()</code> は何もしません。</p>
     `,
       },
@@ -848,7 +859,7 @@ render(App, document.getElementById('app')!)
         <li>やるのは追加だけです。<code>parent</code> の中身はクリアされないので、2 回呼ぶとコピーが 2 つ並びます。</li>
         <li><code>render()</code> が返ってきた時点で、ツリー内の <code>onMount</code> はすべて実行済みです。</li>
         <li>ドキュメント内にある要素に対して描画してください。<a href="#api-update"><code>update()</code></a> を参照。</li>
-        <li>ルートは <code>div(...)</code> のような要素でなければならず、<code>when()</code> や <code>list()</code> は使えません。</li>
+        <li>ルートには <code>div(...)</code> のような要素を使うのがおすすめです。<code>when()</code>、<code>list()</code>、<code>region()</code>、<code>into()</code> をルートにしても描画と更新はされますが、その場合 <code>render()</code> は要素ではなくコメントを返し、引数なしの <code>forceUpdate()</code> がそのルートを再構築することもありません。</li>
         <li><code>index</code> は内部用で、要素の挿入位置を指定するものではありません。渡さないでください。</li>
       </ul>
       <p><code>render(App)</code> に渡すコンポーネントは、引数を取れません。必須の引数があれば型エラーになります。optional な引数は型チェックを通りますが、実行時に <code>render()</code> が例外を投げます。props を取るコンポーネントは、ラップして渡しましょう。</p>
@@ -872,6 +883,7 @@ hydrate(App, document.getElementById('root')!)
 `)}
       <ul>
         <li>サーバーと同じコンポーネント、同じデータを使ってください。</li>
+        <li><code>src</code>（<code>&lt;img&gt;</code> を除く）、<code>srcdoc</code>、<code>&lt;object&gt;</code> の <code>data</code>、SVG の属性、そして <code>data-*</code> や <code>aria-*</code> のように同名のプロパティを持たない属性は、サーバーの HTML がすでに持っている値なら書き込み直されません。そのため、サーバーから届いた <code>&lt;iframe&gt;</code> や <code>&lt;video&gt;</code> は再読み込みされません。また、<code>hydrate()</code> がそれらに追加するハンドラー（<code>&lt;iframe&gt;</code> の <code>onLoad</code> や <code>&lt;video&gt;</code> の <code>onLoadedData</code> など）が実行されるのは、<code>hydrate()</code> のあとに発火したイベントに対してだけです。<code>title</code>、<code>value</code>、<code>checked</code> のような、それ以外のプロパティは書き込み直されます。つまり、ビルドが <code>value</code> を設定していると、サーバーが描画した入力欄に <code>hydrate()</code> の実行前に打ち込まれたテキストは、設定する値がサーバーの描画した値と同じであっても置き換えられます。同じく、ビルドに <code>checked</code> があれば、それまでに付けられたチェックはリセットされます。</li>
         <li>専用のコンテナーに対して hydration してください。アプリのルートは、そのコンテナーの最初のノードである必要があります（空白は無視されます）。別のノードが先頭にあると、Nuclo はそのノードを置き換え、サーバー側のコピーは取り残されます。</li>
         <li><code>render()</code> と同じく、<code>App()</code> ではなく <code>App</code> を渡してください。そうすれば、あとから <code>forceUpdate()</code> でルートを再構築できます。<code>App</code> は引数を取れません。optional な引数があると、<code>hydrate()</code> は何も取り付けず、エラーも出さずに終わります。props を取るコンポーネントはラップしましょう: <code>hydrate(() =&gt; Page(props), root)</code>。</li>
         <li>サーバー側の HTML がないなら、<code>render()</code> を使います。</li>
@@ -934,7 +946,7 @@ hydrate(App, document.getElementById('root')!)
         <li>サーバーで <code>render()</code> を呼ぶのはやめてください。共有の <code>document.body</code> に追加されてしまいます。</li>
       </ul>
       <h3><code>renderToString()</code></h3>
-      <p>ビルダー（<code>App()</code>）、コンポーネント（<code>App</code>）、DOM ノードのいずれかを受け取ります。<code>null</code> と <code>undefined</code> は <code>""</code> を返します。ルートは要素でなければなりません。<code>renderToString(Page)</code> のように渡すコンポーネントは引数を取れないので、データが必要なものは <code>Page(user)</code> の形で渡してください。</p>
+      <p>ビルダー（<code>App()</code>）、コンポーネント（<code>App</code>）、DOM ノードのいずれかを受け取ります。<code>null</code> と <code>undefined</code> は <code>""</code> を返します。ルートは要素でなければなりません。<code>when()</code>、<code>list()</code>、<code>region()</code>、<code>into()</code> のルートでは、その中身は含まれずにコメントだけが返り、ログにも何も出ません。<code>renderToString(Page)</code> のように渡すコンポーネントは引数を取れないので、データが必要なものは <code>Page(user)</code> の形で渡してください。</p>
       ${code("example.ts", `
 renderToString(p('Hello'))
 // '<p><!-- text-0 -->Hello</p>'

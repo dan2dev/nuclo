@@ -4,7 +4,6 @@ import {
   safeRemoveChild,
   createMarkerPair,
   clearBetweenMarkers,
-  insertNodesBefore,
 } from "../../src/shared/dom";
 
 describe("dom utility edge cases", () => {
@@ -109,38 +108,6 @@ describe("dom utility edge cases", () => {
 
       clearBetweenMarkers(start, end);
       expect(container.childNodes.length).toBe(2);
-    });
-  });
-
-  describe("insertNodesBefore", () => {
-    it("should insert nodes before reference", () => {
-      const reference = document.createElement("div");
-      const node1 = document.createElement("span");
-      const node2 = document.createElement("p");
-      
-      container.appendChild(reference);
-      insertNodesBefore([node1, node2], reference);
-      
-      expect(container.childNodes[0]).toBe(node1);
-      expect(container.childNodes[1]).toBe(node2);
-      expect(container.childNodes[2]).toBe(reference);
-    });
-
-    it("should handle empty nodes array", () => {
-      const reference = document.createElement("div");
-      container.appendChild(reference);
-      
-      insertNodesBefore([], reference);
-      expect(container.childNodes.length).toBe(1);
-    });
-
-    it("should handle reference without parent", () => {
-      const reference = document.createElement("div");
-      const node = document.createElement("span");
-      
-      // Should not throw, just do nothing
-      insertNodesBefore([node], reference);
-      expect(reference.parentNode).toBeNull();
     });
   });
 

@@ -8,6 +8,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { atomBlock, getCssText, resetStyles } from "../../src/style/engine";
 import { NucloDocument } from "../../src/polyfill/Document";
+import { createCss } from "../../src/style";
+import { JSDOM } from "jsdom";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,5 +33,19 @@ describe("style engine without a browser document", () => {
     expect(getCssText()).not.toBe("");
     expect(() => resetStyles()).not.toThrow();
     expect(getCssText()).toBe("");
+  });
+
+  it("takes a theme's screens after the document that bound the sheet went away", () => {
+    const g = globalThis as Record<string, unknown>;
+    g.document = new JSDOM("<!doctype html><html><head></head><body></body></html>").window.document;
+    try {
+      createCss().css({ color: "red" });
+    } finally {
+      // As jsdom-global's cleanup does before an SSR test in the same process.
+      delete g.document;
+    }
+    createCss({ screens: { md: "(min-width: 768px)" } }).css({ md: { color: "blue" } });
+    expect(getCssText()).toContain("@media (min-width: 768px)");
+    resetStyles();
   });
 });

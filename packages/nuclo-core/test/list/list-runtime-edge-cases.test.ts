@@ -73,8 +73,7 @@ describe("list runtime edge cases", () => {
       currentItems = items2;
       sync(runtime);
 
-      // Should re-render since arraysEqual checks reference equality for primitives
-      // But for numbers, it should detect they're the same
+      // A new array with the same items matches the records: nothing to re-render.
       expect(container.querySelectorAll("div").length).toBe(3);
     });
 
@@ -289,8 +288,9 @@ describe("list runtime edge cases", () => {
       
       expect(runtime.startMarker).toBeInstanceOf(Comment);
       expect(runtime.endMarker).toBeInstanceOf(Comment);
-      expect(runtime.records).toHaveLength(3);
-      expect(runtime.lastSyncedItems).toEqual(items);
+      expect(runtime.records.map((record) => record.item)).toEqual(items);
+      // Every item got a row: the records are the snapshot, no copy is kept.
+      expect(runtime.lastSyncedItems).toBeNull();
     });
 
     it("should append markers to host", () => {

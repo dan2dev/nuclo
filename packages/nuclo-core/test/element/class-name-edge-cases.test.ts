@@ -2,7 +2,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   initReactiveClassName,
-  hasReactiveClassName,
   addStaticClasses,
   mergeReactiveClassName,
   mergeStaticClassName,
@@ -19,21 +18,20 @@ describe("classNameMerger edge cases", () => {
     it("should handle element with existing className", () => {
       element.className = "existing class1 class2";
       initReactiveClassName(element);
-      expect(hasReactiveClassName(element)).toBe(true);
       expect(element.className).toBe("existing class1 class2");
     });
 
     it("should handle element with empty className", () => {
       element.className = "";
       initReactiveClassName(element);
-      expect(hasReactiveClassName(element)).toBe(true);
       expect(element.className).toBe("");
     });
 
     it("should handle element with whitespace-only className", () => {
       element.className = "   ";
       initReactiveClassName(element);
-      expect(hasReactiveClassName(element)).toBe(true);
+      mergeReactiveClassName(element, "x");
+      expect(element.className).toBe("x");
     });
 
     it("should preserve static classes when called multiple times", () => {

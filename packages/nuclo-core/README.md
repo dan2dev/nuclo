@@ -499,6 +499,14 @@ A stacked region is how one view opens *over* another: the one underneath is
 not re-rendered, so its DOM, its focus and its half-filled form are all still
 there.
 
+**One region per id.** If two regions in the document share an id, the views
+rendered after the second one is built go to it, and the views the first one
+already shows stay there. nuclo warns in the console
+(`two regions share the id "..."`) only when a region is built while another
+with its id is already in the document, so it doesn't catch two regions in one
+tree that a single `render()` call builds (that tree joins the document only
+once it's built). Give each region its own id.
+
 **Any order.** A `into()` written before its region — or rendered into another
 root earlier — waits and shows the moment the region is built; views arrive in
 the order they were written. A region that goes away (its `when()` closes)
@@ -605,6 +613,15 @@ button('Remove', { className: 'remove', onClick: () => doDelete(row.id) })
 
 This is the preferred way to wire up events — it reads naturally inside object literals (e.g. row templates in a `list()`).
 
+Inside a `list()` with two or more items, rows rendered from one template usually keep their `on*` handlers off their elements, so a thousand rows don't cost thousands of handlers: one capture listener per event type on the list's parent element finds the handlers an event will reach, and each one runs from a listener the event meets on the handler's own element. `this`, `event.currentTarget`, `event.eventPhase`, `stopPropagation()`, a thrown error, `return false` and the order against listeners on other elements work as they do for the element's own handler. What differs:
+
+- on its own element, the handler runs after the listeners app code added to that element, so `stopImmediatePropagation()` in one of them stops it too;
+- `el.onclick` reads `null` on those elements, and setting it to `null` does not take the handler off; a function set there runs instead of the handler until `el.onclick` is `null` again (to turn a handler off, have it check a flag in your state: `update()` doesn't change the handlers of a row it keeps);
+- a handler's element is found by its place in the row: for the element and for each of its parents below the row, the tag and the position among siblings with that tag. Moving, adding or removing an element by hand can change these places, also for everything inside an element whose place changed, and each element gets the handler of the place it then holds, in its own row or in another one; an element moved out of the rows gets none, and a row that is no longer a direct child of the element holding the list's comment markers runs none of its own (a list whose nodes your code wrapped in an element inside the list's parent element keeps its handlers; the rows of one moved out of that parent element run none of the handlers they keep off their elements until they are put back, though `update()` still updates them if they stay in the document);
+- a template row's attributes can come out of `outerHTML` in another order than those of the same row built on its own.
+
+Until the list first has two items, rows are built the normal way, with the handlers on their elements, so a `list()` that only ever has one item (like a parent page's `outlet()` in nuclo-router) never delegates; `router.outlet()` has one row per open layer, so the page of a layer opened with `push()` can. From then on, so can a later page with the same structure as that page, even a base page that `go()` or a link shows as the outlet's only row, until the outlet builds a page of another structure. A row of another structure, or an item the renderer returns `null` for, turns the template off: from there on, rows are built the normal way, with the handlers on their elements, until `forceUpdate()` rebuilds the list. A row keeps all its handlers on its own elements if it has a `when()`, an `on()` modifier, a handler for an event its element has no property for (such as `onMyEvent`), or a touch, wheel or `webkit`-prefixed handler. So do rows that `hydrate()` claims, rows that `forceUpdate()` rebuilds in place, and the rows of a list built straight into a `DocumentFragment` other than a shadow root.
+
 Use the `on(event, handler, options?)` helper instead when you need multiple listeners for the same event type on one element, or want to pass listener `options` such as `{ passive: true }`:
 
 ```ts
@@ -634,7 +651,7 @@ div({
 
 `onMount` may return a cleanup function (no arguments) — it's called on destroy exactly like a separate `onDestroy` would be, so a subscription started in `onMount` can be released right next to where it's opened.
 
-Because nuclo builds a tree off-document before attaching it in one shot, `onMount` can't fire the instant the element is built — it's queued and fires once `render()`/`hydrate()`/`update()` finishes inserting that element, with it already connected. `onDestroy` fires when nuclo removes the element itself (a `list()` row is removed, a `when()` branch switches, or `forceUpdate()` drops it). If you remove an element yourself — a raw `node.remove()` or `innerHTML = ''` — its `onDestroy` and cleanups never run, and timers keep running. To tear down an app with cleanup, wrap it in `when()` and switch the condition off. Nuclo's own bookkeeping is WeakMap-based, so it never keeps a removed element alive — no manual cleanup registry to manage.
+Because nuclo builds a tree off-document before attaching it in one shot, `onMount` can't fire the instant the element is built — it's queued and fires once `render()`/`hydrate()`/`update()` finishes inserting that element, with it already connected. `onDestroy` fires when nuclo removes the element itself (a `list()` row is removed, a `when()` branch switches, or `forceUpdate()` drops it). If you remove an element yourself — a raw `node.remove()` or `innerHTML = ''` — its `onDestroy` and cleanups never run, and timers keep running. To tear down an app with cleanup, wrap it in `when()` and switch the condition off. Nuclo's own bookkeeping doesn't keep a removed element alive — no manual cleanup registry to manage — with two exceptions: a `list()` row you remove by hand stays in the list's records until its item leaves the list, and when a listener stops an event before it reaches a row's delegated handler, the list keeps that row until its next delegated event (or until the list goes).
 
 #### `scope(...ids)`
 
@@ -656,10 +673,12 @@ update('cart'); // only updates runtimes inside the "cart" scope
 
 ```ts
 lang = 'pt';
-forceUpdate(); // rebuilds every root rendered with render(App) or hydrate(App)
+forceUpdate(); // rebuilds every element root rendered with render(App) or hydrate(App)
 ```
 
-Roots rendered with `render(App())` are skipped, so pass the component. On the server, `forceUpdate()` does nothing.
+Roots rendered with `render(App())` are skipped, so pass the component. A root that is not in the document when a bare `forceUpdate()` runs is skipped, and later bare calls skip it too, even after you attach it. On the server, `forceUpdate()` does nothing.
+
+`forceUpdate(App(), parent)` rebuilds one tree in place. Its walk starts at the root `render()` or `hydrate()` left in the parent, so nodes around it (a `<script>`, a header) are left alone, and a root whose tag changed is replaced in place. With several roots in one parent it can only tell them apart by tag: it starts at the first root with the new root's tag, or at the first root if none has that tag, so it can rebuild or replace the wrong root; rebuild such roots with bare `forceUpdate()`, or give each one its own parent. The explicit form never registers a root or moves a registration. A root from `render(App)` or `hydrate(App)` that keeps its tag stays registered, so a bare `forceUpdate()` rebuilds it from `App` again. A root whose tag changed is replaced by one that is not registered, so a bare `forceUpdate()` stops rebuilding that tree. A tree that is not a tag builder's own result, such as a `when()`, `list()`, `region()` or `into()` root or a `NodeModFn` you wrote (even one that calls `div()`), and a parent with no root of `render()` or `hydrate()`, such as server markup not hydrated yet, are walked from the parent's first child that is not whitespace. As with `hydrate()`, the tree must come first there: if another node comes first, even a `<script>`, the new tree is built at that node (replacing it if the root is an element) and the old tree stays, so the app appears twice. If that node is another root of the same kind, such as a second `when()` root in the same parent, the new tree takes it over and that root is lost, so give each such root its own parent. For an `into()` root, any other node is left alone, but the new content stays in the region only until the next `update()`, which removes it. Bare `forceUpdate()` skips a `when()`, `list()`, `region()` or `into()` root from `render(App)` or `hydrate(App)`: they register only element roots. `hydrate()` and `forceUpdate()` don't write `src` (except on `<img>`), `srcdoc`, an `<object>`'s `data`, an SVG attribute or an attribute with no DOM property of that name (`data-*`, `aria-*`) again when it already holds the same value, so a reused `<iframe>`/`<video>` whose `src` did not change is not reloaded, and a handler that `hydrate()` gives such an element (an `<iframe>`'s `onLoad`, a `<video>`'s `onLoadedData`) runs only for events that fire after it; `forceUpdate()` matches children in order, by tag, so if the new build drops an earlier sibling of the element or of one of its ancestors, or changes that sibling's tag, the element usually loads again. Other properties, such as `title` or `value`, are written again, and an `<img>` `src` is still set again, which re-fires its `load` event.
 
 ### Tag Builders
 
@@ -670,6 +689,8 @@ div(), span(), button(), input(), h1(), p(), ul(), li()
 svgSvg(), circleSvg(), pathSvg(), rectSvg(), gSvg()
 // ... 175 HTML and SVG builders total
 ```
+
+Builders are plain globals installed when nuclo loads. They take precedence over the browser's named access for an element whose `id` or `name` matches a tag (`<div id="main">`, `<form name="search">`), so `main()` and `search()` are always builders; reach such elements through the document (`document.getElementById('main')` for one found by its `id`, `document.getElementsByName('search')[0]` for one found by its `name`). `var_` is the same builder as `globalThis.var`.
 
 ### Attributes
 
@@ -721,6 +742,8 @@ const el = div(card, 'Hello');
 Every distinct declaration block `css()` ever compiles mints a class that lives for the life of the process (only a manual test reset clears it) — this is what lets identical styles dedupe globally, but it means `css()` is for a bounded design-token vocabulary, not per-instance dynamic values. For data that varies per element instance (a user's chosen color, a computed position), use the `style` prop instead of routing it through `css({ raw: {...} })`.
 
 `getCssText()` and `resetStyles()` are named exports. `resetStyles()` is a test helper that removes every rule and the `#nuclo-styles` element. Do not call it in an app or on a server.
+
+**Apps that never style.** If your app calls none of `createCss`, `css`, `cx`, `variants`, `keyframes` or `globalStyle`, define `__NUCLO_STYLE__` as `false` when bundling: `define: { __NUCLO_STYLE__: false }` in `vite.config.ts`, or `esbuild src/main.ts --bundle --minify --define:__NUCLO_STYLE__=false`. The style globals are then not installed and the style engine tree-shakes out: about 12 KB minified / 4.5 KB gzip for an app that only does `import 'nuclo'`. Named imports such as `import { css } from 'nuclo'` still work; a global `css()` call throws a `ReferenceError`, even though the global types still declare it.
 
 #### Composing with `cx()`
 
@@ -784,6 +807,8 @@ const html = renderToString(App);
 const page = `<!doctype html><html><head><style id="nuclo-styles">${getCssText()}</style></head>
 <body><div id="app">${html}</div></body></html>`;
 ```
+
+`getCssText()` can go inside a `<style>` element: a `</style` inside a rule gets a backslash before the slash, which CSS reads as the same text, so the output can't close the element early. Nothing else is escaped, so never put untrusted input into style values.
 
 Keep `id="nuclo-styles"` on the style tag — the client reuses that element and adds only new rules. Without the id, the client injects a second stylesheet with every rule again.
 

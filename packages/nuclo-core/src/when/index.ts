@@ -1,6 +1,9 @@
-import { WhenBuilderImpl, createWhenBuilderFunction } from "./builder";
+import { makeWhen } from "./builder";
 
 export { updateWhenRuntimes } from "./runtime";
+
+/** The else content of a block without .else(): shared, never mutated. */
+const NO_ELSE: readonly never[] = [];
 
 /**
  * Creates a conditional rendering block (when/else logic).
@@ -49,6 +52,5 @@ export function when<TTagName extends ElementTagName = ElementTagName>(
   condition: WhenCondition,
   ...content: NoInfer<WhenContent<TTagName>>[]
 ): WhenBuilder<TTagName> {
-  const builder = new WhenBuilderImpl<TTagName>([{ condition, content }], []);
-  return createWhenBuilderFunction(builder);
+  return makeWhen<TTagName>([{ condition, content }], NO_ELSE);
 }

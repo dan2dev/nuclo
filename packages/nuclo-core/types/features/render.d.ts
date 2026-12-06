@@ -65,9 +65,12 @@ declare global {
   ): ExpandedElement<TTagName>;
 
   /**
-   * Re-evaluates every component-rendered root against its live DOM —
-   * including static values that update() never touches — reusing existing
-   * elements in place (focus, input values and scroll survive).
+   * Re-evaluates every component-rendered element root that is in the
+   * document against its live DOM — including static values that update()
+   * never touches — reusing existing elements in place (focus and scroll
+   * survive, and so does what the user typed or chose in a form field,
+   * unless the build sets it: value, checked, checked: true on another radio
+   * of the group, or selected on an <option>).
    *
    * Roots become refreshable by rendering the component function itself:
    *
@@ -80,7 +83,9 @@ declare global {
    * ```
    *
    * The explicit form forceUpdate(App(), parent) force-rehydrates one tree
-   * manually and returns its root element.
+   * manually and returns its root element. It never registers a root or
+   * moves a registration: a registered root it replaces (tag change) drops
+   * out of the bare forceUpdate() registry.
    */
   function forceUpdate(): void;
   function forceUpdate(

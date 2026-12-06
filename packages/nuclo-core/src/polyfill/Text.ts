@@ -7,9 +7,10 @@ export class NucloText {
   textContent: string;
   parentNode: unknown = null;
   
+  // String(): nuclo passes numbers as they are (a DOM converts them itself),
+  // and the serializer expects strings.
   constructor(data: string) {
-    this.data = data;
-    this.textContent = data;
+    this.data = this.textContent = String(data);
   }
   
   get nodeValue() {
@@ -17,8 +18,7 @@ export class NucloText {
   }
   
   set nodeValue(value: string) {
-    this.data = value;
-    this.textContent = value;
+    this.data = this.textContent = String(value);
   }
 
   get childNodes(): NodeListOf<ChildNode> {

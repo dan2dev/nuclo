@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p>كل من <code>String(card)</code> و<code>card.className</code> يُرجع أسماء الـ classes.</p>
+      <h3>تطبيقات لا تستخدم الأنماط</h3>
+      <p>إذا كان تطبيقك لا يستدعي أيًّا من <code>createCss</code> و<code>css</code> و<code>cx</code> و<code>variants</code> و<code>keyframes</code> و<code>globalStyle</code>، فعرّف <code>__NUCLO_STYLE__</code> بالقيمة <code>false</code> في الـ bundler الذي تستخدمه. عندها لا يسجّل Nuclo هذه الأسماء العامة، ويخرج محرك الأنماط من الـ bundle: نحو 12 كيلوبايت بعد التصغير (minified)، أو 4.5 كيلوبايت بعد gzip.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>ومع esbuild مرّر <code>--define:__NUCLO_STYLE__=false</code>. أما الاستيراد بالاسم، مثل <code>import { css } from 'nuclo'</code>، فيظل يعمل. لكن استدعاء الدالة العامة <code>css()</code> يرمي <code>ReferenceError</code>، مع أن الأنواع العامة ما زالت تصرّح بها.</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>استدعِها بعد <code>renderToString()</code> لتشمل القواعد التي وُلّدت أثناء الـ render.</li>
         <li>نطاقها العملية كلها لا صفحة واحدة ولا طلبًا واحدًا، وهي تنمو ولا تتقلص. وهذا آمن لأن أسماء الـ classes مشتقة من hash المحتوى.</li>
         <li>ضعها في <code>&lt;style id="nuclo-styles"&gt;</code>؛ فالعميل يعيد استخدام هذا العنصر ويتخطى القواعد الموجودة فيه. أما مع معرّف آخر أو بدونه فسيضيف العميل stylesheet ثانية ويكتب كل القواعد من جديد.</li>
-        <li>لا يُجرى escaping للنص، فلا تضع أبدًا مُدخلات غير موثوقة في قيم الأنماط.</li>
+        <li>إذا ورد <code>&lt;/style</code> داخل قاعدة، أُضيفت شرطة مائلة عكسية (backslash) قبل الشرطة المائلة، ويقرأ CSS ذلك على أنه النص نفسه، فلا يستطيع الناتج إغلاق عنصر <code>&lt;style&gt;</code> قبل أوانه. ولا يُجرى escaping لأي شيء آخر، فلا تضع أبدًا مُدخلات غير موثوقة في قيم الأنماط.</li>
       </ul>
       <p><code>resetStyles()</code> أداة للاختبارات: تزيل كل القواعد وعنصر <code>#nuclo-styles</code>. والأنماط التي أنشأتها سابقًا تحتفظ بأسماء classes لكنها تفقد CSS الخاص بها. فلا تستدعِها في التطبيق ولا على الخادم.</p>
       ${code("setup.test.ts", `

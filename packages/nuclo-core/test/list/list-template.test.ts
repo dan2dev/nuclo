@@ -12,6 +12,8 @@ import {
 } from "../../src/list/template";
 import { on } from "../../src/element/events";
 import { update } from "../../src/update/update";
+import { render } from "../../src/render";
+import { list } from "../../src/list";
 import { reactiveElementsByNode, reactiveTextNodesByNode } from "../../src/update/registry";
 import "../../src/index";
 
@@ -32,6 +34,9 @@ declare const a: ExpandedElementBuilder<"a">;
 declare const div: ExpandedElementBuilder<"div">;
 declare const span: ExpandedElementBuilder<"span">;
 declare const circleSvg: ExpandedSVGElementBuilder<"circle">;
+declare const ul: ExpandedElementBuilder<"ul">;
+declare const li: ExpandedElementBuilder<"li">;
+declare const input: ExpandedElementBuilder<"input">;
 
 interface Row {
   id: number;
@@ -123,7 +128,7 @@ describe("list row-template cloning", () => {
     const firstRow = container.querySelector("tr") as HTMLElement;
     const firstLabel = firstRow.children[1].firstChild!.firstChild as Text;
 
-    // Two leaves, then the element of the row's one handler.
+    // Two leaves, then the row's one handler.
     expect(runtime.records[0].dyn?.length).toBe(2 * LEAF_STRIDE + 1);
     expect(reactiveElementsByNode.has(firstRow)).toBe(false);
     expect(reactiveTextNodesByNode.has(firstLabel)).toBe(false);
@@ -626,5 +631,38 @@ describe("list row-template fallbacks", () => {
 
     expect(runtime.template).toBeNull();
     expect(Array.from(container.querySelectorAll("span")).map((s) => s.textContent)).toEqual(["1", "2", "plain"]);
+  });
+});
+
+describe("template rows — what the normal build would do", () => {
+  it("writes no class attribute for an empty static className", () => {
+    type Todo = { name: string; done: boolean };
+    const todos: Todo[] = [{ name: "a", done: false }, { name: "b", done: true }, { name: "c", done: false }];
+    let items = todos.slice(0, 1);
+    const host = document.body.appendChild(document.createElement("div"));
+    render(ul(list(() => items, (t: Todo) => li({ className: t.done ? "done" : "" }, t.name))), host);
+    items = todos;
+    update();
+    expect(host.innerHTML.replace(/<!--.*?-->/g, "")).toBe('<ul><li>a</li><li class="done">b</li><li>c</li></ul>');
+    host.remove();
+  });
+
+  it("moves only the row that moves when a row goes down one place, and the focus stays in the other", () => {
+    const [a1, b1, c1] = [{ label: "A" }, { label: "B" }, { label: "C" }];
+    let items = [a1, b1, c1];
+    const host = document.body.appendChild(document.createElement("div"));
+    render(ul(list(() => items, (row: { label: string }) => li(input({ value: row.label })))), host);
+    const field = host.querySelector("input")!;
+    field.focus();
+    const observer = new MutationObserver(() => {});
+    observer.observe(host.firstElementChild!, { childList: true });
+    items = [b1, a1, c1];
+    update();
+    const moved = observer.takeRecords().flatMap((record) => Array.from(record.removedNodes, (node) => (node as Element).querySelector("input")!.value));
+    observer.disconnect();
+    expect(Array.from(host.querySelectorAll("input"), (el) => el.value).join("")).toBe("BAC");
+    expect(moved).toEqual(["B"]);
+    expect(document.activeElement).toBe(field);
+    host.remove();
   });
 });

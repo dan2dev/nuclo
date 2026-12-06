@@ -47,8 +47,9 @@ Rules of thumb:
 
 - **Features never live in `shared/`.** If a file knows about lists, when(),
   styling or updating, it belongs in that feature's folder.
-- **`update/registry.ts` has no imports.** It is pure bookkeeping, which keeps
-  the dependency graph acyclic: registry ← shared/dom ← everything else.
+- **`update/registry.ts` imports only `update/scope.ts`.** It is pure bookkeeping,
+  which keeps the dependency graph acyclic: scope ← registry ← shared/dom ←
+  everything else.
 - **Tests mirror this tree**: `test/element/`, `test/update/`, `test/shared/`…
   one test folder per source folder.
 - The published type surface lives in `../types/*.d.ts` and is hand-written;

@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p>Die Klassennamen bekommst du über <code>String(card)</code> genauso wie über <code>card.className</code>.</p>
+      <h3>Apps ohne Styles</h3>
+      <p>Ruft deine App keine der Funktionen <code>createCss</code>, <code>css</code>, <code>cx</code>, <code>variants</code>, <code>keyframes</code> oder <code>globalStyle</code> auf, definiere in deinem Bundler <code>__NUCLO_STYLE__</code> als <code>false</code>. Nuclo legt diese Globals dann nicht an, und die Style-Engine fällt aus dem Bundle heraus: etwa 12 KB minifiziert oder 4,5 KB gzipped.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>Mit esbuild übergibst du <code>--define:__NUCLO_STYLE__=false</code>. Benannte Imports wie <code>import { css } from 'nuclo'</code> funktionieren weiterhin. Ein Aufruf des globalen <code>css()</code> wirft dagegen einen <code>ReferenceError</code>, obwohl die globalen Typen es weiterhin deklarieren.</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>Ruf es nach <code>renderToString()</code> auf, dann sind auch die Regeln dabei, die erst beim Rendern entstanden sind.</li>
         <li>Es deckt den ganzen Prozess ab, nicht nur eine Seite oder einen Request, und es wächst nur. Das ist unkritisch, denn Klassennamen sind Inhalts-Hashes.</li>
         <li>Steck den Text in <code>&lt;style id="nuclo-styles"&gt;</code>. Der Client übernimmt dieses Element und überspringt, was schon drinsteht. Bei einer anderen id oder ganz ohne legt er ein zweites Stylesheet an und schreibt jede Regel noch einmal hinein.</li>
-        <li>Der Text wird nicht escaped. Gib also niemals unvertrauenswürdige Eingaben als Style-Werte weiter.</li>
+        <li>Ein <code>&lt;/style</code> innerhalb einer Regel bekommt vor dem Schrägstrich einen Backslash. CSS liest das als denselben Text, aber die Ausgabe kann das <code>&lt;style&gt;</code>-Element so nicht vorzeitig schließen. Sonst wird nichts escaped, gib also niemals unvertrauenswürdige Eingaben als Style-Werte weiter.</li>
       </ul>
       <p><code>resetStyles()</code> ist ein Helper für Tests. Er entfernt alle Regeln und das <code>#nuclo-styles</code>-Element. Bereits erzeugte Styles behalten ihre Klassennamen, verlieren aber ihr CSS. In einer App oder auf einem Server hat der Aufruf nichts verloren.</p>
       ${code("setup.test.ts", `

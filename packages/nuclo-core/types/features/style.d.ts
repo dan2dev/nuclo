@@ -9,8 +9,9 @@
 //   const button = css({ px: 24, bg: "primary", hover: { bg: "#4f46e5" }, md: { px: 32 } });
 //   div(button, "Save");
 //
-// The themeless defaults (css, cx, keyframes, globalStyle) are registered as
-// globals by the runtime bootstrap; themed instances come from createCss().
+// The themeless defaults (css, cx, variants, keyframes, globalStyle) and createCss
+// are registered as globals by the runtime bootstrap, unless the app's bundler
+// defines __NUCLO_STYLE__ as false; themed instances come from createCss().
 //
 // The type definitions live in types/style.d.ts (NOT src/) so they resolve in
 // the published package, which ships only dist/ and types/.

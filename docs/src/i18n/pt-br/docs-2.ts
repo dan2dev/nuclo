@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p>Tanto <code>String(card)</code> quanto <code>card.className</code> devolvem os nomes de classe.</p>
+      <h3>Apps que não usam estilos</h3>
+      <p>Se o seu app não chama <code>createCss</code>, <code>css</code>, <code>cx</code>, <code>variants</code>, <code>keyframes</code> nem <code>globalStyle</code>, defina <code>__NUCLO_STYLE__</code> como <code>false</code> no seu bundler. Aí o Nuclo deixa de registrar esses globais, e o motor de estilos sai do bundle: cerca de 12 KB minificados, ou 4,5 KB com gzip.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>Com o esbuild, passe <code>--define:__NUCLO_STYLE__=false</code>. Imports nomeados, como <code>import { css } from 'nuclo'</code>, continuam funcionando. Já uma chamada ao <code>css()</code> global lança um <code>ReferenceError</code>, embora os tipos globais ainda o declarem.</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>Chame-a depois do <code>renderToString()</code>. As regras criadas durante o render entram no resultado.</li>
         <li>O conjunto vale para o processo inteiro, não para uma página ou requisição, e só cresce. Isso é seguro, porque os nomes de classe são hashes do conteúdo.</li>
         <li>Coloque o CSS retornado em <code>&lt;style id="nuclo-styles"&gt;</code>. O cliente reaproveita esse elemento e pula as regras que já estão lá. Com outro id, ou sem id, o cliente cria uma segunda folha de estilos e repete todas as regras.</li>
-        <li>O texto não é escapado, então jamais coloque entrada não confiável em valores de estilo.</li>
+        <li>Um <code>&lt;/style</code> dentro de uma regra ganha uma barra invertida antes da barra. O CSS lê isso como o mesmo texto, e assim a saída não consegue fechar o elemento <code>&lt;style&gt;</code> antes da hora. Nada mais é escapado, então jamais coloque entrada não confiável em valores de estilo.</li>
       </ul>
       <p><code>resetStyles()</code> é um helper de teste. Ele apaga todas as regras e o elemento <code>#nuclo-styles</code>. Os estilos criados antes continuam com seus nomes de classe, mas ficam sem CSS. Não use em um app nem em um servidor.</p>
       ${code("setup.test.ts", `

@@ -1,12 +1,15 @@
 import { isFunction } from "../shared/type-guards";
 import { registerAttributeResolver } from "../update/reactive-attributes";
+import { ENTRY, type ReactiveElement } from "../update/registry";
+import { isBrowser } from "../shared/environment";
+import { isSerializing } from "../shared/serializing";
 import { applyStyleAttribute } from "./inline-style";
 import { SVG_NAMESPACE } from "../shared/dom";
 import { eventAttributeToProperty, setEventAttribute } from "./event-attributes";
 import { registerMount, registerDestroy } from "./lifecycle";
+import { isHydrating } from "../hydration";
 import {
 	initReactiveClassName,
-	hasReactiveClassName,
 	addStaticClasses,
 	mergeReactiveClassName,
 	mergeStaticClassName,
@@ -30,20 +33,28 @@ type AttributeCandidate<TTagName extends ElementTagName> =
 const selectValues = new WeakMap<Element, unknown>();
 
 /**
- * Sets a <select>'s value. When no option carries it (yet) the assignment
- * would only deselect everything, so the previous selection is put back;
- * `false` keeps a reactive value uncached so every update() retries it until
- * an option matches.
+ * Shows `value` on a <select>. When no option carries it the assignment would
+ * only deselect everything, so the previous selection is put back and false
+ * is returned.
  */
-function setSelectValue(select: HTMLSelectElement, v: unknown): boolean | void {
-  const value = String(v);
-  selectValues.set(select, v);
-  if (select.value === value) return;
+export function trySelectValue(select: HTMLSelectElement, value: string) {
+  if (select.value === value) return true;
   const previous = select.selectedIndex;
   select.value = value;
-  if (select.value === value) return;
+  if (select.value === value) return true;
   select.selectedIndex = previous;
   return false;
+}
+
+/**
+ * Sets a <select>'s value, remembered for retrySelectValue(). `false` (no
+ * option carries it yet) keeps a reactive value uncached so every update()
+ * retries it until an option matches.
+ */
+function setSelectValue(select: HTMLSelectElement, v: unknown) {
+  const value = String(v);
+  selectValues.set(select, v);
+  return trySelectValue(select, value);
 }
 
 /**
@@ -65,8 +76,8 @@ export function forgetSelectValue(el: Element) {
  *
  * Module-level rather than a closure inside applySingleAttribute so neither
  * the static-attribute path (the bulk of attributes in list rows) nor a
- * reactive attribute (it is the registered applier, `merge` left unset)
- * allocates anything per attribute.
+ * reactive attribute (it is the registered applier) allocates anything per
+ * attribute.
  *
  * Returns false when the write did not take (see setSelectValue), which keeps
  * a reactive value from being cached until it does.
@@ -75,23 +86,26 @@ export function setAttributeValue(
   el: Element,
   key: string,
   v: unknown,
-  merge?: boolean,
 ): boolean | void {
   if (v == null) return;
 
-  // Special handling for className to merge instead of replace (only for non-reactive updates)
-  if (merge && key === 'className') {
-    mergeStaticClassName(el, String(v));
-    return;
-  }
-  // Written below without going through class-name.ts (`class`, an unmerged
-  // or SVG `className`): a claimed element's stale class is replaced here.
+  // Written below without going through class-name.ts (`class`, or a
+  // `className` set as is): a claimed element's stale class is replaced here.
   if (key === 'class' || key === 'className') classWritten(el);
+  // Re-setting src, even to the same value, reloads an <iframe> and restarts
+  // <video>/<audio>, as srcdoc reloads an <iframe> and data an <object>: a
+  // claimed element that already has the value is left alone. An <img> src is
+  // re-set, which re-fires its load event for an onLoad attached now.
+  if (
+    isHydrating()
+    && (key === 'src' ? el.localName !== 'img' : key === 'srcdoc' || (key === 'data' && el.localName === 'object'))
+    && el.getAttribute(key) === String(v)
+  ) return;
 
   // SVG elements should always use setAttribute for most attributes
   // because many SVG properties are read-only (className included)
-  if (el instanceof Element && el.namespaceURI === SVG_NAMESPACE) {
-    el.setAttribute(key === 'className' ? 'class' : key, String(v));
+  if (el.namespaceURI === SVG_NAMESPACE) {
+    setAttr(el, key === 'className' ? 'class' : key, String(v));
   } else if (key in el) {
     // For HTML elements, try to set as property first
     if (key === 'value' && el.localName === 'select') return setSelectValue(el as HTMLSelectElement, v);
@@ -99,24 +113,65 @@ export function setAttributeValue(
       (el as unknown as Record<string, unknown>)[key] = v;
     } catch {
       // If property is read-only, fall back to setAttribute
-      if (el instanceof Element) {
-        el.setAttribute(key, String(v));
-      }
+      el.setAttribute?.(key, String(v));
     }
-  } else if (el instanceof Element) {
-    el.setAttribute(key, String(v));
+  } else {
+    setAttr(el, key, String(v));
   }
+}
+
+/**
+ * setAttribute(), except that a claim leaves an attribute that already holds
+ * the value alone: an equal write still queues mutation records and re-parses
+ * it (an SVG path's `d`, a viewBox). A host that is no element has nothing to
+ * set.
+ */
+function setAttr(el: Element, name: string, value: string) {
+  if (!isHydrating() || el.getAttribute(name) !== value) el.setAttribute?.(name, value);
 }
 
 function applyReactiveClassName(el: Element, _key: string, v: unknown) {
   mergeReactiveClassName(el, String(v || ''));
 }
 
+/**
+ * Makes `resolver` the element's reactive className. Its classes replace each
+ * other on update(); static className classes stay alongside them.
+ */
+export function setReactiveClassName<TTagName extends ElementTagName>(
+  el: ExpandedElement<TTagName>,
+  resolver: () => unknown,
+) {
+  const node = el as unknown as Marked;
+  initReactiveClassName(node);
+  if (!isBrowser || isSerializing()) node[REACTIVE_CLASS] = true;
+  registerAttributeResolver(el, 'className', resolver, applyReactiveClassName);
+}
+
+// A server build registers no resolver (update() never runs there), yet a
+// second reactive className later in the same build still merges with the
+// static classes applied in between: such elements carry this mark instead.
+// A property, not a WeakSet: a server builds many short-lived elements, and a
+// WeakSet's table keeps the size its dead entries gave it.
+const REACTIVE_CLASS = Symbol("nuclo.reactiveClassName");
+type Marked = ReactiveElement & { [REACTIVE_CLASS]?: true };
+
+// A reactive className is a className resolver in the element's registry
+// entry or, in a server build, the mark above. A browser build reads only the
+// entry: an element built while serializing keeps the mark, and a later claim
+// must not take it for the new build's.
+function hasReactiveClassName(el: Marked) {
+  const entry = el[ENTRY];
+  if (!entry) return (!isBrowser || isSerializing()) && el[REACTIVE_CLASS] === true;
+  const resolvers = entry.attributeResolvers;
+  for (let i = 0; i < resolvers.length; i++) if (resolvers[i].key === 'className') return true;
+  return false;
+}
+
 export function applySingleAttribute<TTagName extends ElementTagName>(
   el: ExpandedElement<TTagName>,
   key: AttributeKey<TTagName>,
   raw: AttributeCandidate<TTagName> | undefined,
-  shouldMergeClassName = false,
 ) {
   if (raw == null) return;
   const k = key as string;
@@ -171,37 +226,33 @@ export function applySingleAttribute<TTagName extends ElementTagName>(
 
       // For reactive className, we need to track which classes are reactive
       // so we can preserve static classes when the reactive className changes
-      if (k === 'className') {
-        initReactiveClassName(el as unknown as Element);
-        registerAttributeResolver(el, k, resolver, applyReactiveClassName);
-      } else {
-        registerAttributeResolver(el, k, resolver, setAttributeValue);
-      }
+      if (k === 'className') setReactiveClassName(el, resolver);
+      else registerAttributeResolver(el, k, resolver, setAttributeValue);
       return;
     }
     // Non-event functions with parameters fall through and are assigned as-is
     // (same as any other static value), matching previous behavior.
   }
 
-  // Static attributes should merge classNames
-  // For className, if there's already a reactive className, add to static classes
+  // A static className merges into the class instead of replacing it.
   const node = el as unknown as Element;
-  if (k === 'className' && hasReactiveClassName(node)) {
-    // There's already a reactive className; update the tracked set and DOM atomically.
-    const newClassName = String(raw || '');
-    if (newClassName) {
+  if (k === 'className') {
+    if (hasReactiveClassName(node)) {
+      // There's already a reactive className: it keeps these classes too.
+      const newClassName = String(raw || '');
       addStaticClasses(node, newClassName);
       mergeStaticClassName(node, newClassName);
+    } else {
+      mergeStaticClassName(node, String(raw));
     }
     return;
   }
-  setAttributeValue(node, k, raw, shouldMergeClassName);
+  setAttributeValue(node, k, raw);
 }
 
 export function applyAttributes<TTagName extends ElementTagName>(
   element: ExpandedElement<TTagName>,
   attributes: ExpandedElementAttributes<TTagName>,
-  mergeClassName = true,
 ) {
   // An <input>'s value is sanitized against its type/min/max/step as they
   // stand when it is written (a range input clamps it), so it is applied
@@ -218,9 +269,7 @@ export function applyAttributes<TTagName extends ElementTagName>(
     const key = k as AttributeKey<TTagName>;
     const value = (attributes as Record<string, unknown>)[k] as
       AttributeCandidate<TTagName> | undefined;
-    // Only merge className for non-className keys OR when explicitly enabled for className
-    const shouldMerge = mergeClassName && key === 'className';
-    applySingleAttribute(element, key, value, shouldMerge);
+    applySingleAttribute(element, key, value);
   }
   if (valueLast) {
     applySingleAttribute(

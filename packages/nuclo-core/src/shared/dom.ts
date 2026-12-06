@@ -25,6 +25,43 @@ export function setMarkerRelease(marker: Comment, release: (marker: Node) => voi
 }
 
 /**
+ * The children cleanupNodeTree() snapshots while lifecycle hooks exist, for
+ * every level of the walk at once: a level pushes its children above `top`
+ * and drops them when it is done. It keeps its largest size, as null slots.
+ */
+const stack: (Node | null)[] = [];
+let top = 0;
+
+/** What waits for the walks in progress to finish (see afterCleanup()). */
+let waiting: (() => void)[] | null = null;
+
+/**
+ * Runs `fn` once no cleanup walk has nodes left to visit: now, or when the
+ * outermost walk returns or throws. Content built mid-walk could land in a
+ * subtree the walk has yet to visit, and be mounted detached, never destroyed.
+ */
+export function afterCleanup(fn: () => void) {
+  if (top === 0) return fn();
+  (waiting ??= []).push(fn);
+}
+
+/** The outermost walk is over: what waited for it runs. */
+function settle() {
+  // The stack keeps its largest size: one huge walk's slots are let go.
+  if (stack.length > 1024) stack.length = 0;
+  const fns = waiting;
+  if (!fns) return;
+  waiting = null;
+  for (let i = 0; i < fns.length; i++) {
+    try {
+      fns[i]();
+    } catch (error) {
+      logError("Failed to rebuild content after a removal", error);
+    }
+  }
+}
+
+/**
  * Recursively removes all event listeners and reactive subscriptions from a node and its descendants
  * to prevent memory leaks when elements are removed from the DOM.
  */
@@ -55,6 +92,25 @@ export function cleanupNodeTree(node: Node) {
   // array (its sibling getters are O(n)), so it iterates that directly.
   if (isBrowser && !hasActiveLifecycleRegistrations()) {
     for (let child = node.firstChild; child !== null; child = child.nextSibling) cleanupNodeTree(child);
+  } else if (isBrowser) {
+    // The snapshot goes on the shared stack, filled by the same sibling walk:
+    // no NodeList or array per visited node. Slots are cleared as they are
+    // visited, and by the finally on a throw, so nothing stays pinned.
+    const base = top;
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) stack[top++] = child;
+    const end = top;
+    let i = base;
+    try {
+      for (; i < end; i++) {
+        const child = stack[i];
+        stack[i] = null;
+        if (child) cleanupNodeTree(child);
+      }
+    } finally {
+      while (i < end) stack[i++] = null;
+      top = base;
+      if (base === 0) settle();
+    }
   } else {
     const children = hasActiveLifecycleRegistrations() ? Array.from(node.childNodes) : node.childNodes;
     for (let i = 0; i < children.length; i++) cleanupNodeTree(children[i]);
@@ -88,16 +144,6 @@ export function safeRemoveChild(child: Node) {
   }
 }
 
-function safeInsertBefore(parent: Node, newNode: Node, referenceNode: Node | null) {
-  try {
-    parent.insertBefore(newNode, referenceNode);
-    return true;
-  } catch (error) {
-    logError('Failed to insert node before reference', error);
-    return false;
-  }
-}
-
 /**
  * Creates one of nuclo's own marker comments (text / list / when). The extra
  * argument is ignored by a real DOM; the SSR polyfill records it so
@@ -107,26 +153,27 @@ export function createMarker(text: string): Comment {
   return (document as unknown as { createComment(data: string, marker: boolean): Comment }).createComment(text, true);
 }
 
-export function createMarkerPair(prefix: string, id: number): { start: Comment; end: Comment } {
-  return { start: createMarker(`${prefix}-start-${id}`), end: createMarker(`${prefix}-end`) };
+/**
+ * `end` is `{prefix}-end`. Callers that make a block per row pass it as a
+ * literal: one shared string, instead of a new one per block for the engine
+ * to copy into each comment.
+ */
+export function createMarkerPair(prefix: string, id: number, end = `${prefix}-end`): { start: Comment; end: Comment } {
+  return { start: createMarker(`${prefix}-start-${id}`), end: createMarker(end) };
+}
+
+/** Removes (with cleanup) every node from `from` up to, not including, `stop`. */
+export function removeRange(from: Node | null, stop: Node | null) {
+  while (from && from !== stop) {
+    // Read before the removal, which detaches `from`.
+    const next: Node | null = from.nextSibling;
+    safeRemoveChild(from);
+    from = next;
+  }
 }
 
 export function clearBetweenMarkers(startMarker: Comment, endMarker: Comment) {
-  let current = startMarker.nextSibling;
-  while (current && current !== endMarker) {
-    const next = current.nextSibling;
-    safeRemoveChild(current);
-    current = next;
-  }
-}
-
-export function insertNodesBefore(nodes: Node[], referenceNode: Node) {
-  const parent = referenceNode.parentNode;
-  if (parent) {
-    for (let i = 0; i < nodes.length; i++) {
-      safeInsertBefore(parent, nodes[i], referenceNode);
-    }
-  }
+  removeRange(startMarker.nextSibling, endMarker);
 }
 
 /**

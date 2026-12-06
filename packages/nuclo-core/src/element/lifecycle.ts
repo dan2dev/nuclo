@@ -99,9 +99,17 @@ interface LifecycleRecord {
 const records = new WeakMap<Node, LifecycleRecord>();
 
 /**
- * Count of Pending/Mounted records not yet disposed. Without live callbacks,
+ * Count of Pending/Mounted records not yet disposed: at 0,
+ * disposeElementLifecycle() has no record to look up.
+ */
+let liveCount = 0;
+/**
+ * The element records among them. Without live element callbacks,
  * cleanupNodeTree() can walk childNodes without a mutation-safe snapshot.
- * Raw DOM removals can leave this count high, causing only extra snapshots.
+ * Marker records (a region's start marker, a view's anchor) are not counted:
+ * their disposers only touch region content, never the walked node or its
+ * ancestors. A marker disposer that did would have to be counted.
+ * Raw DOM removals can leave both counts high, causing only extra work.
  */
 let activeCount = 0;
 
@@ -128,7 +136,8 @@ function ensureRecord(node: Node): LifecycleRecord {
   if (!record) {
     record = { mount: null, destroy: null, dispose: null, state: STATE_PENDING };
     records.set(node, record);
-    activeCount++;
+    liveCount++;
+    if (node.nodeType === 1) activeCount++;
     mountQueue.push(new WeakRef(node));
   }
   return record;
@@ -202,7 +211,7 @@ function runMount(element: Element, callback: MountCallback<Element>, record: Li
       // runDestroy()'s `callback(element)` just calls `cleanup()` with an
       // extra, unused argument.
       // The callback may synchronously remove itself through a nested update.
-      if (records.get(element)?.state === STATE_DISPOSED) runDestroy(element, cleanup);
+      if (record.state === STATE_DISPOSED) runDestroy(element, cleanup);
       else record.destroy = pushSlot(record.destroy, cleanup);
     }
   } catch (error) {
@@ -285,13 +294,16 @@ export function cancelMountsSince(mark: number) {
  * doesn't know whether the eager walk already reached this node.
  */
 export function disposeElementLifecycle(node: Node) {
+  // Nothing registered is still pending or mounted: no record to probe for.
+  if (liveCount === 0) return;
   const record = records.get(node);
   if (!record) return;
   if (record.state === STATE_DISPOSED) return;
 
   const wasMounted = record.state === STATE_MOUNTED;
   record.state = STATE_DISPOSED;
-  activeCount--;
+  liveCount--;
+  if (node.nodeType === 1) activeCount--;
 
   const dispose = record.dispose;
   if (dispose !== null) {

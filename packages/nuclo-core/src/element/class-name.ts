@@ -1,6 +1,7 @@
-// WeakMap/WeakSet replace expando properties — zero `any`, automatic GC on element removal.
+// A WeakMap instead of an expando property — zero `any`, automatic GC on element removal.
+// Whether an element has a reactive className is not tracked here: its
+// className resolver in the reactive registry says so (attributes.ts).
 const staticClassNames = new WeakMap<Element, Set<string>>();
-const reactiveClassNameFlags = new WeakSet<Element>();
 
 // SVG's `className` is a read-only SVGAnimatedString, so non-HTML elements go
 // through the `class` attribute. The SSR polyfill's elements are all
@@ -14,35 +15,34 @@ function readClass(el: Element) {
 // invalidation) per element for a class that almost never changed, so it is
 // marked stale instead: it reads as empty until this build writes it, and is
 // removed only if the build never does.
-const STALE = Symbol("nuclo.class.stale");
-type Claimed = Element & { [STALE]?: boolean };
+//
+// A module Set, not a flag on the element: an expando stays on every claimed
+// element for good. The factory unmarks each element by the end of its own
+// build (in a finally), so the set holds only elements being built and pins
+// nothing afterwards. Outside a claim it is empty, so `size` is the only cost.
+const stale = new Set<Element>();
 
-export function markClassStale(el: Claimed) {
-	el[STALE] = true;
+export function markClassStale(el: Element) {
+	stale.add(el);
 }
 
 /** The class is being written past setClass(): whatever lands is current. */
-export function classWritten(el: Claimed) {
-	if (el[STALE] === true) el[STALE] = undefined;
+export function classWritten(el: Element) {
+	if (stale.size !== 0) stale.delete(el);
 }
 
 /** Drops a stale class nothing re-applied (end of a claimed element's build). */
-export function settleClass(el: Claimed) {
-	if (el[STALE] !== true) return;
-	el[STALE] = undefined;
-	el.removeAttribute('class');
+export function settleClass(el: Element) {
+	if (stale.size !== 0 && stale.delete(el)) el.removeAttribute('class');
 }
 
-function getClass(el: Claimed) {
-	return el[STALE] === true ? '' : readClass(el);
+function getClass(el: Element) {
+	return stale.size !== 0 && stale.has(el) ? '' : readClass(el);
 }
 
-function setClass(el: Claimed, value: string) {
-	if (el[STALE] === true) {
-		el[STALE] = undefined;
-		// Same class as the previous build: no write, no style invalidation.
-		if (readClass(el) === value) return;
-	}
+function setClass(el: Element, value: string) {
+	// Same class as the previous build: no write, no style invalidation.
+	if (stale.size !== 0 && stale.delete(el) && readClass(el) === value) return;
 	if (el instanceof HTMLElement) el.className = value;
 	else el.setAttribute('class', value);
 }
@@ -74,7 +74,7 @@ function joinClasses(classes: Set<string>) {
 	return result;
 }
 
-// Mark element as having a reactive className and capture static classes.
+// Capture the static classes of an element getting a reactive className.
 // Only allocate the tracking Set when the element actually has static classes —
 // reactive-only elements (the common case, e.g. a list row's `class={...}`)
 // skip the Set entirely. mergeReactiveClassName/addStaticClasses both handle a
@@ -86,18 +86,11 @@ export function initReactiveClassName(el: Element) {
 		addClassTokens(classSet, current);
 		staticClassNames.set(el, classSet);
 	}
-	reactiveClassNameFlags.add(el);
 }
 
 // Drop all className bookkeeping for an element (forceUpdate() reclaim).
 export function resetClassNameTracking(el: Element) {
 	staticClassNames.delete(el);
-	reactiveClassNameFlags.delete(el);
-}
-
-// Check if element has a reactive className
-export function hasReactiveClassName(el: Element) {
-	return reactiveClassNameFlags.has(el);
 }
 
 // Add static classes to the element's tracked set

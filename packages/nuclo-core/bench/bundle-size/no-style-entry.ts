@@ -1,5 +1,5 @@
 // Bundle-size measurement only — not a shipped entry point. Mirrors
-// src/index.ts's public exports and src/bootstrap.ts's initializeRuntime(),
+// src/index.ts's public exports and src/bootstrap.ts's global registrations,
 // minus every style-related import and registry assignment, so
 // build-and-diff.ts can measure how many bytes src/style/ actually
 // contributes to dist/nuclo.mjs (nothing here imports "./style").

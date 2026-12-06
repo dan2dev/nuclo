@@ -11,7 +11,7 @@ import { claimElement, claimChild, cleanupUnclaimedChildren, isHydrating, isForc
 import { removeAllListeners } from "./events";
 import { resetClassNameTracking, markClassStale, settleClass, classWritten } from "./class-name";
 import { resetReactiveElement } from "../update/registry";
-import { markSvgFactory, setFactoryMeta } from "./factory-meta";
+import { setFactoryMeta } from "./factory-meta";
 
 /**
  * Applies modifiers to an element, appending newly produced Nodes while avoiding
@@ -44,7 +44,9 @@ export function applyModifiers<TTagName extends ElementTagName>(
     const type = typeof mod;
     if ((type === "string" || type === "number") && !hydrating) {
       if (!isBrowser || isSerializing()) parentNode.appendChild(createMarker(` text-${localIndex} `));
-      parentNode.appendChild(document.createTextNode(type === "string" ? mod as unknown as string : String(mod)));
+      // A number goes in as is and the DOM converts it: String() would fill
+      // V8's number-to-string cache with every row id.
+      parentNode.appendChild(document.createTextNode(mod as unknown as string));
       localIndex += 1;
       continue;
     }
@@ -93,21 +95,28 @@ export function applyModifiers<TTagName extends ElementTagName>(
  * forceUpdate() also drops reactive attribute resolvers (re-registered) and
  * rebuilds inline style. Attributes the new tree no longer sets keep their old
  * values — nuclo keeps no per-element attribute manifest to diff against.
+ *
+ * An element with no attributes has no class to mark stale and no inline
+ * style to drop. (Claims never run on the SSR polyfill, whose elements have no
+ * hasAttributes().)
  */
 function resetReusedElement(el: Element, force: boolean) {
   resetClassNameTracking(el);
-  markClassStale(el);
   removeAllListeners(el as HTMLElement);
-  if (!force) return;
+  // The new build registers its own resolvers. A previous build's (hydrate()
+  // run again over a live tree) would still run on update(), and its
+  // className record would keep the element counted as reactive.
   resetReactiveElement(el);
-  el.removeAttribute("style");
+  if (!el.hasAttributes()) return;
+  markClassStale(el);
+  if (force) el.removeAttribute("style");
 }
 
 /**
  * Creates an element factory for `tagName` with the given modifiers. SVG
  * factories create namespaced elements and stay opaque to the list() template
- * engine (no factory metadata), so rows containing SVG always build through
- * the normal path.
+ * engine (a tag but no modifier list), so rows containing SVG always build
+ * through the normal path.
  */
 export function createElementFactory(tagName: string, modifiers: ReadonlyArray<unknown>, svg: boolean): unknown {
   const factory = function(parent?: Node, index = 0): Element {
@@ -136,8 +145,7 @@ export function createElementFactory(tagName: string, modifiers: ReadonlyArray<u
   };
   // Lets the list() template engine see the factory's structure (internal
   // symbols — invisible to the public API).
-  if (svg) markSvgFactory(factory);
-  else setFactoryMeta(factory, tagName, modifiers);
+  setFactoryMeta(factory, tagName, svg ? undefined : modifiers);
   return factory;
 }
 

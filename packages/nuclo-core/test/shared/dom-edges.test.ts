@@ -3,7 +3,6 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   createMarkerPair,
   clearBetweenMarkers,
-  insertNodesBefore,
   safeRemoveChild,
 } from '../../src/shared/dom';
 
@@ -76,31 +75,6 @@ describe('utility/dom edge & failure branches', () => {
     });
   });
 
-  describe('insertNodesBefore edge cases', () => {
-    it('does nothing when reference node is detached', () => {
-      const ref = document.createComment('detached-ref');
-      const n1 = document.createElement('div');
-      n1.textContent = 'A';
-      insertNodesBefore([n1], ref);
-      expect(n1.parentNode).toBeNull();
-    });
-
-    it('inserts multiple nodes in correct order before reference', () => {
-      const ref = document.createElement('p');
-      ref.textContent = 'ref';
-      container.appendChild(ref);
-
-      const a = document.createElement('span');
-      a.textContent = 'A';
-      const b = document.createElement('span');
-      b.textContent = 'B';
-      insertNodesBefore([a, b], ref);
-
-      const texts = Array.from(container.childNodes).map(n => n.textContent);
-      expect(texts).toEqual(['A', 'B', 'ref']);
-    });
-  });
-
   describe('mixed scenario: markers & insertion interplay', () => {
     it('can insert new nodes before marker end after clearing', () => {
       const { start, end } = createMarkerPair('mix', 0);
@@ -120,7 +94,7 @@ describe('utility/dom edge & failure branches', () => {
       n1.textContent = 'S1';
       const n2 = document.createElement('strong');
       n2.textContent = 'S2';
-      insertNodesBefore([n1, n2], end);
+      end.before(n1, n2);
 
       const texts = Array.from(container.childNodes).map(n => n.textContent);
       // start marker (comment text), S1, S2, end marker (comment text)

@@ -1,6 +1,6 @@
 import { isFunction } from "../shared/type-guards";
 import { registerAttributeResolver } from "../update/reactive-attributes";
-import { reactiveElementsByNode, type AttributeResolverRecord } from "../update/registry";
+import { ENTRY, type AttributeResolverRecord, type ReactiveElement } from "../update/registry";
 import { logError } from "../shared/errors";
 
 type StyleAssignment = CSSStyleObject;
@@ -78,7 +78,7 @@ export function applyStyleAttribute<TTagName extends ElementTagName>(
     // Written over whatever a reactive style on this element last wrote
     // (an attribute object after it, or a when() block's): its next pass
     // must write again instead of trusting its record.
-    const resolvers = styleValue ? reactiveElementsByNode.get(element as unknown as Element)?.attributeResolvers : undefined;
+    const resolvers = styleValue ? (element as unknown as ReactiveElement)[ENTRY]?.attributeResolvers : undefined;
     if (resolvers) for (const record of resolvers) if (record.key === "style") record.written = undefined;
   }
 }

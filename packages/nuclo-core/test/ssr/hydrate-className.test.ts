@@ -1,7 +1,7 @@
 /// <reference path="../../types/index.d.ts" />
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from "vitest";
-import { hydrate } from "../../src/render";
+import { hydrate, render } from "../../src/render";
 import { update } from "../../src/update/update";
 import { renderToString } from "../../src/ssr";
 import { css } from "../../src/style";
@@ -65,6 +65,35 @@ describe("hydrate() — className replaces server classes", () => {
     on = true;
     update();
     expect(el.className).toBe("base on");
+  });
+
+  it("keeps a static className applied after a dynamic one", () => {
+    let on = false;
+    const App = () => div({ className: () => (on ? "on" : "off") }, { className: "base" });
+    expect(renderToString(App)).toContain('class="off base"');
+    const el = ssrThenHydrate(App);
+    expect(el.className).toBe("off base");
+
+    on = true;
+    update();
+    expect(el.className).toBe("base on");
+  });
+
+  it("renderToString() writes the class render() gives, whatever the order of static and reactive classNames", () => {
+    const red = css({ color: "red" });
+    const pad = css({ padding: "4px" });
+    const apps = [
+      () => div({ className: "a" }, () => red, { className: "b" }, () => pad),
+      () => div(() => red, { className: "b" }, () => pad),
+      () => div({ className: "card" }, { className: () => "dyn" }, { className: "wide" }, when(() => true, { className: () => "active" })),
+    ];
+    for (const App of apps) {
+      const server = document.createElement("div");
+      server.innerHTML = renderToString(App);
+      const client = document.createElement("div");
+      render(App, client);
+      expect(server.firstElementChild!.className).toBe(client.firstElementChild!.className);
+    }
   });
 
   it("mismatched static className converges on the client value", () => {

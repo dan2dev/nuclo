@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 /**
  * Targets uncovered lines in src/style/engine.ts:
- *  - line 59: createGroup catch — unsupported at-rule in this environment
+ *  - line 59: getOrCreateGroup catch — unsupported at-rule in this environment
  *  - line 96: ensureSheet returns null when the style element has no sheet
  *  - line 126: record() returns early when no sheet is available
  *  - line 189: getCssText() memoized cache hit

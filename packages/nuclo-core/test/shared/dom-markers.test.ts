@@ -7,7 +7,6 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   createMarkerPair,
   clearBetweenMarkers,
-  insertNodesBefore,
   safeRemoveChild
 } from '../../src/shared/dom';
 
@@ -158,119 +157,6 @@ describe('DOM Markers', () => {
     });
   });
 
-  describe('insertNodesBefore', () => {
-    it('should insert single node before reference', () => {
-      const reference = document.createElement('div');
-      const nodeToInsert = document.createElement('span');
-      
-      container.appendChild(reference);
-      
-      insertNodesBefore([nodeToInsert], reference);
-      
-      expect(container.children).toHaveLength(2);
-      expect(container.children[0]).toBe(nodeToInsert);
-      expect(container.children[1]).toBe(reference);
-    });
-
-    it('should insert multiple nodes before reference', () => {
-      const reference = document.createElement('div');
-      const node1 = document.createElement('span');
-      const node2 = document.createElement('p');
-      const node3 = document.createElement('h1');
-      
-      container.appendChild(reference);
-      
-      insertNodesBefore([node1, node2, node3], reference);
-      
-      expect(container.children).toHaveLength(4);
-      expect(container.children[0]).toBe(node1);
-      expect(container.children[1]).toBe(node2);
-      expect(container.children[2]).toBe(node3);
-      expect(container.children[3]).toBe(reference);
-    });
-
-    it('should handle empty nodes array', () => {
-      const reference = document.createElement('div');
-      container.appendChild(reference);
-      
-      insertNodesBefore([], reference);
-      
-      expect(container.children).toHaveLength(1);
-      expect(container.children[0]).toBe(reference);
-    });
-
-    it('should handle text nodes', () => {
-      const reference = document.createElement('div');
-      const textNode = document.createTextNode('Hello');
-      
-      container.appendChild(reference);
-      
-      insertNodesBefore([textNode], reference);
-      
-      expect(container.childNodes).toHaveLength(2);
-      expect(container.childNodes[0]).toBe(textNode);
-      expect(container.childNodes[1]).toBe(reference);
-    });
-
-    it('should handle comment nodes', () => {
-      const reference = document.createElement('div');
-      const commentNode = document.createComment('Comment');
-      
-      container.appendChild(reference);
-      
-      insertNodesBefore([commentNode], reference);
-      
-      expect(container.childNodes).toHaveLength(2);
-      expect(container.childNodes[0]).toBe(commentNode);
-      expect(container.childNodes[1]).toBe(reference);
-    });
-
-    it('should handle reference node without parent', () => {
-      const reference = document.createElement('div');
-      const nodeToInsert = document.createElement('span');
-      
-      expect(() => {
-        insertNodesBefore([nodeToInsert], reference);
-      }).not.toThrow();
-    });
-
-    it('should handle document fragment as reference', () => {
-      const fragment = document.createDocumentFragment();
-      const reference = document.createElement('div');
-      const nodeToInsert = document.createElement('span');
-      
-      fragment.appendChild(reference);
-      
-      insertNodesBefore([nodeToInsert], reference);
-      
-      expect(fragment.children).toHaveLength(2);
-      expect(fragment.children[0]).toBe(nodeToInsert);
-      expect(fragment.children[1]).toBe(reference);
-    });
-
-    it('should maintain insertion order', () => {
-      const reference = document.createElement('div');
-      const nodes = [];
-      for (let i = 0; i < 10; i++) {
-        const node = document.createElement('span');
-        node.textContent = `Node ${i}`;
-        nodes.push(node);
-      }
-      
-      container.appendChild(reference);
-      
-      insertNodesBefore(nodes, reference);
-      
-      for (let i = 0; i < 10; i++) {
-        expect(container.children[i]).toBe(nodes[i]);
-        expect(container.children[i].textContent).toBe(`Node ${i}`);
-      }
-      expect(container.children[10]).toBe(reference);
-    });
-  });
-
-
-
   describe('safeRemoveChild', () => {
     it('should remove nodes with parent', () => {
       const child = document.createElement('span');
@@ -381,7 +267,7 @@ describe('DOM Markers', () => {
       // Add new content
       const newContent = document.createElement('span');
       newContent.textContent = 'New content';
-      insertNodesBefore([newContent], end);
+      end.before(newContent);
       
       expect(container.childNodes).toHaveLength(3);
       expect(container.querySelector('span')?.textContent).toBe('New content');
@@ -426,7 +312,7 @@ describe('DOM Markers', () => {
           elements.push(el);
         }
         
-        insertNodesBefore(elements, end);
+        end.before(...elements);
         
         expect(container.children).toHaveLength(3);
       }
@@ -476,7 +362,7 @@ describe('DOM Markers', () => {
           elements.push(el);
         }
         
-        insertNodesBefore(elements, end);
+        end.before(...elements);
         clearBetweenMarkers(start, end);
       }
       

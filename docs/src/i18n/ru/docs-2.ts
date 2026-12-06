@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p>И <code>String(card)</code>, и <code>card.className</code> вернут имена классов.</p>
+      <h3>Приложения без стилей</h3>
+      <p>Если ваше приложение не вызывает ни <code>createCss</code>, ни <code>css</code>, ни <code>cx</code>, ни <code>variants</code>, ни <code>keyframes</code>, ни <code>globalStyle</code>, задайте в сборщике для <code>__NUCLO_STYLE__</code> значение <code>false</code>. Тогда Nuclo не регистрирует эти глобальные функции, а движок стилей не попадает в бандл: это около 12 КБ после минификации, или 4,5 КБ в gzip.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>В esbuild передайте <code>--define:__NUCLO_STYLE__=false</code>. Именованные импорты вроде <code>import { css } from 'nuclo'</code> продолжают работать. А вот вызов глобальной <code>css()</code> бросит <code>ReferenceError</code>, хотя в глобальных типах она по-прежнему объявлена.</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>Вызывайте его после <code>renderToString()</code> — тогда в результат попадут и правила, созданные по ходу рендера.</li>
         <li>Он смотрит на весь процесс, а не на одну страницу или запрос, и только растёт. Это безопасно: имена классов — хеши содержимого.</li>
         <li>Положите результат в <code>&lt;style id="nuclo-styles"&gt;</code>. Клиент подхватит этот элемент и пропустит правила, которые в нём уже есть. С другим id (или вообще без него) клиент заведёт вторую таблицу стилей и продублирует все правила.</li>
-        <li>Текст не экранируется, поэтому не подставляйте в значения стилей непроверенный пользовательский ввод.</li>
+        <li>Если внутри правила встречается <code>&lt;/style</code>, перед слешем ставится обратный слеш — CSS читает это как тот же текст, — поэтому вывод не может раньше времени закрыть элемент <code>&lt;style&gt;</code>. Больше ничего не экранируется, так что не подставляйте в значения стилей непроверенный пользовательский ввод.</li>
       </ul>
       <p><code>resetStyles()</code> — хелпер для тестов. Он удаляет все правила и элемент <code>#nuclo-styles</code>. Ранее созданные стили сохраняют имена классов, но остаются без CSS. В приложении и на сервере его вызывать не нужно.</p>
       ${code("setup.test.ts", `

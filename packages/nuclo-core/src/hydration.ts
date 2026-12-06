@@ -97,8 +97,18 @@ export function runFreshAtCursor<T>(parent: Node, build: () => T): T {
   return runWithoutHydration(() => at ? withScopedInsertion(parent, at, build) : build());
 }
 
+// One shared RegExp: a literal in a function body allocates one per call.
+const NON_SPACE = /\S/;
+
 function isWhitespaceText(node: Node) {
-  return node.nodeType === 3 && !/\S/.test(node.textContent || '');
+  return node.nodeType === 3 && !NON_SPACE.test(node.textContent || '');
+}
+
+/** `text-N` after optional leading whitespace (nuclo writes ` text-N `), without trimStart()'s copy. */
+export function isTextMarker(text: string) {
+  let i = 0;
+  while (text.charCodeAt(i) <= 32) i++;
+  return text.startsWith('text-', i);
 }
 
 /**
@@ -114,6 +124,8 @@ function isWhitespaceText(node: Node) {
  * bare whitespace text is a real text child. One that sits where the new tree
  * expects an element or a marker is a child the tree no longer produces — it
  * is dropped (`drop`), or it would survive in front of the cursor forever.
+ *
+ * Returns the child the cursor is at afterwards.
  */
 export function skipWhitespaceText(parent: Node, drop = _force) {
   let child = peekChild(parent);
@@ -127,6 +139,7 @@ export function skipWhitespaceText(parent: Node, drop = _force) {
   if (advanced) {
     setCursor(parent, child);
   }
+  return child;
 }
 
 /**
@@ -143,23 +156,22 @@ export function claimChild(parent: Node): Node | null {
 
 /**
  * forceUpdate() text claim: claims the next child when it is a bare text node
- * (client renders emit no `<!-- text-N -->` markers). Whitespace-only text
- * that is followed by a text marker is SSR template formatting, not content —
- * it is left for the marker path, which skips it. Returns null when nothing
- * claimable is at the cursor.
+ * (client renders emit no `<!-- text-N -->` markers) and patches it to
+ * `expected`. Whitespace-only text that is followed by a text marker is SSR
+ * template formatting, not content — it is left for the marker path, which
+ * skips it. Returns null when nothing claimable is at the cursor.
  */
-export function claimBareText(parent: Node): Text | null {
+export function claimBareText(parent: Node, expected: string): Text | null {
   const next = peekChild(parent);
   if (!next || next.nodeType !== 3) return null;
-  if (isWhitespaceText(next)) {
+  const text = next.textContent || '';
+  if (!NON_SPACE.test(text)) {
     let sibling = next.nextSibling;
     while (sibling && isWhitespaceText(sibling)) sibling = sibling.nextSibling;
-    if (
-      sibling && sibling.nodeType === 8 &&
-      (sibling.textContent ?? "").trimStart().startsWith("text-")
-    ) return null;
+    if (sibling && sibling.nodeType === 8 && isTextMarker(sibling.textContent ?? '')) return null;
   }
-  claimChild(parent);
+  setCursor(parent, next.nextSibling);
+  if (text !== expected) next.textContent = expected;
   return next as Text;
 }
 
@@ -175,8 +187,7 @@ export function claimMarkerPair(
   parent: Node,
   prefix: "list" | "when" | "region",
 ): { start: Comment; end: Comment; recreated: boolean } | null {
-  skipWhitespaceText(parent);
-  const start = peekChild(parent);
+  const start = skipWhitespaceText(parent);
   const startPrefix = prefix + "-start-";
   if (!start || start.nodeType !== 8 || !start.textContent?.startsWith(startPrefix)) return null;
   claimChild(parent);
@@ -203,15 +214,18 @@ export function claimMarkerPair(
  */
 export function claimElement(parent: Node, tagName: string): Element | null {
   if (!_hydrating) return null;
-  skipWhitespaceText(parent);
-  const candidate = peekChild(parent);
+  let candidate = peekChild(parent);
+  if (candidate && candidate.nodeType === 3) candidate = skipWhitespaceText(parent);
   if (candidate && candidate.nodeType === 1) {
     // localName is lowercase for HTML and keeps its case for SVG, so the exact
     // match claims both (camelCase linearGradient, clipPath included) without
     // lowercasing "DIV" on every claim. A DOM without localName falls back to
     // tagName, which only then needs the case-insensitive retry.
     const name = (candidate as Element).localName ?? (candidate as Element).tagName;
-    if (name === tagName || name.toLowerCase() === tagName) return claimChild(parent) as Element;
+    if (name === tagName || name.toLowerCase() === tagName) {
+      setCursor(parent, candidate.nextSibling);
+      return candidate as Element;
+    }
   }
   return null;
 }
@@ -231,10 +245,12 @@ export function claimElement(parent: Node, tagName: string): Element | null {
  * that is gone would remove all of it.
  */
 export function cleanupUnclaimedChildren(node: Node, lastOriginalChild: Node | null) {
-  if (!lastOriginalChild || lastOriginalChild.parentNode !== node) return;
+  if (!lastOriginalChild) return;
   let current = peekChild(node);
+  // Nothing left unclaimed (the usual case), or the original children are gone.
+  if (!current || lastOriginalChild.parentNode !== node) return;
   while (current) {
-    const next = current === lastOriginalChild ? null : current.nextSibling;
+    const next: Node | null = current === lastOriginalChild ? null : current.nextSibling;
     // safeRemoveChild (not a bare removeChild): during forceUpdate() the
     // unclaimed nodes were live — their listeners, registrations and
     // onDestroy hooks must be released, not just detached.

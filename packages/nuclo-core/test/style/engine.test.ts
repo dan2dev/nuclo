@@ -98,6 +98,21 @@ describe('rule ordering', () => {
 		expect(smIdx).toBeLessThan(mdIdx);
 	});
 
+	it('keeps CSSOM screen groups in theme order when the sheet was bound before createCss()', () => {
+		createCss().css({ color: 'black' }); // binds the sheet first
+		const { css } = createCss({
+			screens: { md: '(min-width: 768px)', lg: '(min-width: 1024px)' },
+		});
+		css({ lg: { color: 'red' } }); // lg used first
+		css({ md: { color: 'blue' } });
+
+		const el = document.getElementById('nuclo-styles') as HTMLStyleElement;
+		const media = Array.from(el.sheet!.cssRules)
+			.filter((r): r is CSSMediaRule => r.type === CSSRule.MEDIA_RULE)
+			.map((r) => r.media.mediaText);
+		expect(media).toEqual(['(min-width: 768px)', '(min-width: 1024px)']);
+	});
+
 	it('serializes getCssText with base first then screens in theme order', () => {
 		const { css } = createCss({
 			screens: { sm: '(min-width: 640px)', md: '(min-width: 768px)' },

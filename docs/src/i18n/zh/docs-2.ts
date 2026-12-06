@@ -49,6 +49,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p><code>String(card)</code> 和 <code>card.className</code> 返回的都是类名。</p>
+      <h3>不使用样式的应用</h3>
+      <p>如果你的应用完全没有调用 <code>createCss</code>、<code>css</code>、<code>cx</code>、<code>variants</code>、<code>keyframes</code> 或 <code>globalStyle</code>，就在打包工具里把 <code>__NUCLO_STYLE__</code> 定义为 <code>false</code>。这样 Nuclo 就不会注册这些全局函数，样式引擎也会从打包产物中剔除：minify 后约 12 KB，gzip 后约 4.5 KB。</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>用 esbuild 的话，传入 <code>--define:__NUCLO_STYLE__=false</code>。<code>import { css } from 'nuclo'</code> 这样的命名导入依然可用。全局的 <code>css()</code> 调用则会抛出 <code>ReferenceError</code>，尽管全局类型里仍然声明了它。</p>
     `,
       },
       {
@@ -256,7 +266,7 @@ globalStyle('body', { m: 0, font: 'system-ui, sans-serif' })
         <li>请在 <code>renderToString()</code> 之后调用，渲染过程中创建的规则也会一并包含进来。</li>
         <li>它的范围是整个进程，而不是某一个页面或某一次请求，而且只增不减。这样做是安全的，因为类名是内容哈希。</li>
         <li>把结果放进 <code>&lt;style id="nuclo-styles"&gt;</code> 里。客户端会复用这个元素，并跳过其中已有的规则。要是换了别的 id，或者干脆不带 id，客户端就会再追加一张包含所有规则的样式表。</li>
-        <li>文本不会做转义，所以千万别把不可信的输入放进样式值。</li>
+        <li>规则里出现的 <code>&lt;/style</code> 会在斜杠前加一个反斜杠，CSS 读到的仍是同样的文本，这样输出就无法提前闭合 <code>&lt;style&gt;</code> 元素。除此之外不做任何转义，所以千万别把不可信的输入放进样式值。</li>
       </ul>
       <p><code>resetStyles()</code> 是专门给测试用的辅助函数，它会移除所有规则以及 <code>#nuclo-styles</code> 元素。之前创建的样式还留着类名，只是 CSS 没了。应用代码和服务端里不要调用它。</p>
       ${code("setup.test.ts", `

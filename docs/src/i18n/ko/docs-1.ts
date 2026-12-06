@@ -182,7 +182,7 @@ render(Card, document.body)
         <li><code>div(isAdmin &amp;&amp; span('Admin'))</code>은 "false"라는 텍스트를 그대로 그립니다. <code>div(when(() =&gt; isAdmin, span('Admin')))</code>처럼 쓰세요.</li>
         <li>배열은 자식으로 쓸 수 없으니 펼쳐서 넘기세요. <code>ul(...names.map((n) =&gt; li(n)))</code>처럼요. 내용이 바뀌는 목록에는 <code>list()</code>를 쓰면 됩니다.</li>
         <li>태그와 이름이 같은 지역 변수는 빌더를 가려 버립니다. <code>function Row(label: string)</code> 안에서는 <code>label(...)</code>을 호출할 수 없습니다. <code>label</code>, <code>title</code>, <code>data</code>, <code>p</code>, <code>a</code>, <code>i</code> 같은 지역 이름은 다른 걸로 바꾸세요.</li>
-        <li>브라우저는 <code>id</code>가 있는 요소를 전부 전역 변수로 노출합니다. Nuclo가 로드되기 전에 페이지에 <code>&lt;main id="main"&gt;</code>가 있으면 Nuclo는 그 전역을 건드리지 않기 때문에 <code>main(...)</code>이 <code>TypeError</code>를 던집니다. 다른 id를 쓰세요.</li>
+        <li>브라우저는 <code>id</code>가 있는 요소를 전부 전역 변수로 노출하지만, 빌더가 우선합니다. 페이지에 <code>&lt;main id="main"&gt;</code>이 있어도 <code>main(...)</code>은 여전히 빌더입니다. 그 요소는 <code>document.getElementById('main')</code>으로 가져오세요.</li>
       </ul>
       <h3>커스텀 modifier</h3>
       <p>매개변수를 하나 이상 선언한 함수는 요소를 만드는 동안 인수 순서대로 딱 한 번 실행됩니다. 첫 번째 인수는 요소이고, 두 번째는 내부용 인덱스이니 기대지 마세요. 문자열이나 숫자를 반환하면 텍스트가 되고, <code>Node</code>를 반환하면 그대로 붙으며, 객체를 반환하면 속성으로 적용됩니다.</p>
@@ -308,7 +308,7 @@ const search = input({
 `)}
       <ul>
         <li>TypeScript가 키와 요소로부터 이벤트 타입을 추론합니다. <code>e.currentTarget</code>과 <code>this</code>는 모두 해당 요소입니다.</li>
-        <li>Nuclo는 네이티브 프로퍼티를 설정하므로 <code>onClick</code>은 <code>el.onclick</code>이 됩니다. 이벤트당 핸들러는 하나뿐이라서, 나중에 지정한 <code>onClick</code>이 앞의 것을 대체합니다.</li>
+        <li>Nuclo는 네이티브 프로퍼티를 설정하므로 <code>onClick</code>은 <code>el.onclick</code>이 됩니다. 이벤트당 핸들러는 하나뿐이라서, 나중에 지정한 <code>onClick</code>이 앞의 것을 대체합니다. 항목이 두 개 이상인 <code>list()</code>에서는 대부분의 행에서 핸들러가 <code>el.onclick</code>에 있지 않습니다. 목록의 부모에 이벤트 타입마다 하나씩 있는 캡처 단계 리스너가 핸들러를 찾아내고, 이벤트가 핸들러의 요소에 도달하면 그 요소에 있는 리스너에서 핸들러가 실행됩니다. <a href="#api-list">행의 이벤트 핸들러</a>를 참고하세요.</li>
         <li><code>onDoubleClick</code>과 <code>onDblClick</code>은 둘 다 <code>dblclick</code>을 뜻합니다. <code>onclick</code>처럼 소문자로 쓴 키는 타입 오류입니다.</li>
         <li>알려진 이벤트가 아닌 이름은 소문자로 바꾼 이벤트를 듣습니다. <code>onMyEvent</code>는 <code>"myevent"</code>를 듣는 식입니다.</li>
         <li>핸들러가 던진 오류는 잡지 않습니다.</li>
@@ -608,6 +608,15 @@ update() // same <li>, its class is now "done"
       <p>배열, <code>Set</code>, 제너레이터, <code>map.values()</code> 등 어떤 이터러블이든 쓸 수 있습니다. 매번 같은 배열이나 <code>Set</code>을 반환해도 괜찮습니다. 제너레이터나 <code>map.values()</code> 같은 이터레이터는 한 번 순회하면 소진되니, 호출할 때마다 <code>items()</code> 안에서 새로 만드세요. <code>Map</code>을 그대로 순회하면 매번 새 <code>[key, value]</code> 배열이 만들어져서 모든 행이 다시 만들어지니, 대신 <code>map.values()</code>를 쓰세요.</p>
       <h3>배치</h3>
       <p>행은 형제 노드들 사이에서 <code>list()</code>가 놓인 자리, 즉 두 주석 마커 사이에 들어갑니다. 부모의 다른 자식은 건드리지 않고, <code>list()</code>는 SVG 빌더 안에서도 동작합니다.</p>
+      <h3>행의 이벤트 핸들러</h3>
+      <p><code>list()</code>는 항목이 두 개 이상이 되면 가능한 경우 템플릿으로 행을 만들고, 그렇게 만든 행은 대부분 <code>on*</code> 핸들러를 자기 요소에 두지 않습니다. 그래서 행이 천 개여도 핸들러를 수천 개 달지 않습니다. 이벤트가 도달할 핸들러들은 목록의 부모 요소에 이벤트 타입마다 하나씩 있는 캡처 단계 리스너가 찾아냅니다. 그다음 각 핸들러는 이벤트가 핸들러 자신의 요소에서 만나는 리스너에서 실행됩니다. <code>this</code>, <code>e.currentTarget</code>, <code>e.eventPhase</code>, <code>stopPropagation()</code>, <code>return false</code>, 던진 오류, 다른 요소에 있는 리스너와의 실행 순서는 요소에 직접 둔 핸들러일 때와 똑같이 동작합니다. 달라지는 점은 다음과 같습니다.</p>
+      <ul>
+        <li>핸들러는 자기 요소에서, 코드로 그 요소에 직접 추가한 리스너들보다 나중에 실행됩니다. 그래서 그 리스너 중 하나에서 <code>stopImmediatePropagation()</code>을 호출하면 핸들러도 실행되지 않습니다.</li>
+        <li><code>el.onclick</code>을 읽으면 <code>null</code>이 나오고, <code>null</code>로 설정해도 핸들러는 제거되지 않습니다. 여기에 함수를 설정하면 <code>el.onclick</code>이 다시 <code>null</code>이 될 때까지 핸들러 대신 그 함수가 실행됩니다. 핸들러를 끄려면 상태에 둔 플래그를 핸들러가 확인하게 하세요. <code>update()</code>는 유지하는 행의 핸들러를 바꾸지 않기 때문입니다.</li>
+        <li>핸들러의 요소는 행 안에서의 자리로 찾습니다. 자리는 행 바로 아래 단계부터 그 요소까지, 단계마다 태그와 그 태그를 가진 형제들 사이에서의 순서로 정해집니다. 요소를 직접 옮기거나 추가하거나 제거하면 그 뒤에 오는 같은 태그의 형제들과, 자리가 바뀐 요소 안의 모든 것의 자리가 달라질 수 있습니다. 각 요소는 자기 행에서든 다른 행에서든, 그렇게 해서 차지한 자리의 핸들러를 받습니다. 예를 들어 행이 <code>tr(td(a(...)), td(a(...)))</code>일 때 셀들 앞에 <code>td</code>를 직접 끼워 넣으면, 첫 번째 링크는 두 번째 링크의 핸들러를 받고 두 번째 링크는 핸들러를 하나도 받지 못합니다. 행 밖으로 옮긴 요소도 핸들러를 받지 못하며, 더 이상 목록의 주석 마커를 담은 요소의 직계 자식이 아닌 행은 자기 핸들러를 하나도 실행하지 않습니다. 코드에서 목록의 노드들을 목록 부모 안의 요소로 감싼 경우에는 목록이 핸들러를 유지합니다. 그 부모 밖으로 옮긴 목록은 다시 돌려놓을 때까지, 나중에 추가된 행을 포함해 행들이 자기 요소에 두지 않은 핸들러를 하나도 실행하지 않지만, 목록이 문서 안에 남아 있다면 그동안에도 <code>update()</code>는 목록을 계속 갱신합니다.</li>
+        <li>템플릿으로 만든 행은 <code>outerHTML</code>에 나오는 속성 순서가, 같은 행을 따로 만들었을 때와 다를 수 있습니다.</li>
+      </ul>
+      <p>목록에 처음으로 항목이 두 개가 되기 전까지는 행을 일반적인 방식으로 만들고, 핸들러도 요소에 둡니다. 그래서 부모 페이지의 <code>outlet()</code>처럼 항목이 늘 하나뿐인 <code>list()</code>는 리스너를 공유하지 않습니다. <code>router.outlet()</code>은 열린 레이어마다 행이 하나씩 있으므로, <code>push()</code>로 연 레이어의 페이지는 리스너를 공유할 수 있습니다. 그 뒤로는 아웃렛이 구조가 다른 페이지를 만들기 전까지, 그 페이지와 구조가 같은 이후의 페이지도 리스너를 공유할 수 있습니다. <code>go()</code>나 링크가 아웃렛의 유일한 행으로 보여 주는 기본 페이지라도 마찬가지입니다. 구조가 다른 행이나 <code>null</code>로 건너뛴 항목이 나오면 템플릿이 꺼집니다. 그때부터는 <code>forceUpdate()</code>가 목록을 다시 만들 때까지 행을 일반적인 방식으로 만들고, 핸들러도 요소에 둡니다. 행에 <code>when()</code>, <code>on()</code> modifier, 요소에 해당 프로퍼티가 없는 이벤트의 핸들러(<code>onMyEvent</code> 등), 또는 touch 이벤트, wheel 이벤트, <code>webkit</code> 접두사가 붙은 이벤트의 핸들러가 있으면, 그 행은 모든 핸들러를 자기 요소에 둡니다. <code>hydrate()</code>가 이어받은 행, <code>forceUpdate()</code>가 다시 만든 행, 섀도 루트가 아닌 <code>DocumentFragment</code>에 곧바로 만든 목록의 행도 마찬가지입니다.</p>
     `,
       },
       {
@@ -811,17 +820,19 @@ forceUpdate() // same <h1> element, now "Olá"
 `)}
     `,
         afterContent: `
-      <p>인수 없이 호출하면 <code>forceUpdate()</code>는 <code>render(App)</code>이나 <code>hydrate(App)</code>으로 렌더링한 모든 루트를 다시 만듭니다. <code>render(App())</code>으로 렌더링한 루트는 건너뜁니다. 컴포넌트가 오류를 던지면 오류를 기록하고 그 루트는 기존 DOM을 그대로 둡니다. 새 결과를 적용하다가 중간에 오류가 나도 기록은 하지만, 이미 반영된 부분은 그대로 남습니다.</p>
+      <p>인수 없이 호출하면 <code>forceUpdate()</code>는 <code>render(App)</code>이나 <code>hydrate(App)</code>으로 렌더링한 요소 루트 가운데 문서 안에 있는 것을 모두 다시 만듭니다. 호출 시점에 문서에 없는 루트는 건너뛰며, 이후에 인수 없이 호출할 때도 그 루트는 건너뜁니다. 나중에 문서에 붙여도 마찬가지입니다. <code>render(App())</code>으로 렌더링한 루트는 건너뜁니다. 컴포넌트가 오류를 던지면 오류를 기록하고 그 루트는 기존 DOM을 그대로 둡니다. 새 결과를 적용하다가 중간에 오류가 나도 기록은 하지만, 이미 반영된 부분은 그대로 남습니다.</p>
       <h3>유지되는 것과 바뀌는 것</h3>
       <ul>
-        <li>자식은 태그 기준으로 순서대로 짝지어집니다. 짝이 맞는 요소는 재사용되므로 포커스와 입력값이 유지되고 <code>onMount</code> 훅도 다시 실행되지 않습니다. 어느 한 자식의 태그가 달라지면 그 자식과 뒤따르는 형제들은 전부 새로 만듭니다.</li>
+        <li>자식은 순서대로 짝지어집니다. 새 자식 하나하나를 아직 재사용되지 않은 첫 번째 기존 자식과 비교하는데, 이 기존 자식은 요소일 수도, 텍스트일 수도, <code>when()</code>이나 <code>list()</code> 같은 블록일 수도 있습니다. 요소는 태그가 같은 요소와, 텍스트는 어떤 텍스트와도, 블록은 종류가 같은 블록과 짝이 맞습니다. 요소와 블록은 공백만 있는 텍스트를 건너뜁니다. 짝이 맞는 요소는 재사용되므로 포커스가 유지되고, 빌드가 <code>value</code>를 설정하지 않는 한 입력한 값도 유지되며, <code>onMount</code> 훅도 다시 실행되지 않습니다. 짝이 맞지 않는 자식은 새로 만들고, 같은 기존 자식을 다음 새 자식과 다시 비교합니다. 그래서 자식을 끼워 넣어도 그 뒤의 요소들은 유지되지만, 끼워 넣은 자식이 다음 자식과 태그가 같은 요소라면 그렇지 않습니다. 자식을 빼거나 짝이 맞지 않는 자식으로 바꾸면 그 뒤의 요소들이 다시 만들어지며, 뺀 자식이 <code>error ? 'Invalid: ' : null</code> 같은 텍스트여도 마찬가지입니다. 입력 요소가 나란히 있을 때처럼 태그가 반복되는 곳에서는 다시 만들어지는 대신 요소들이 밀려서 짝지어집니다. 즉 요소가 원래 가지고 있던 포커스, 입력한 값, 훅을 그대로 지닌 채 다른 자식에 재사용될 수 있습니다. 뒤에 오는 자식들을 건드리지 않고 자식을 추가하거나 빼려면 그 자식을 <code>when()</code>으로 감싸세요.</li>
         <li>텍스트, 속성, 클래스, 스타일, 리스너, <code>when()</code> 분기, <code>list()</code> 행은 새로 빌드한 결과를 따릅니다.</li>
+        <li><code>src</code>(<code>&lt;img&gt;</code>는 제외), <code>srcdoc</code>, <code>&lt;object&gt;</code>의 <code>data</code>, SVG 속성, 그리고 <code>data-*</code>, <code>aria-*</code>처럼 같은 이름의 프로퍼티가 없는 속성은, 이미 들어 있는 값이면 다시 쓰지 않습니다. 그래서 <code>src</code>가 바뀌지 않은 채 재사용된 <code>&lt;iframe&gt;</code>이나 <code>&lt;video&gt;</code>는 다시 로드되지 않습니다. 위에서 설명한 대로 다시 만들어진 것은 다시 로드됩니다. <code>title</code>이나 <code>value</code> 같은 다른 프로퍼티는 다시 씁니다. <code>&lt;img&gt;</code>의 <code>src</code>도 다시 설정되므로 <code>load</code> 이벤트가 한 번 더 발생합니다.</li>
         <li>새 요소는 만들어지면서 <code>onMount</code> 훅이 실행되고, 새 빌드에서 더는 만들지 않는 요소는 제거되면서 <code>onDestroy</code> 훅이 실행됩니다.</li>
         <li><code>list()</code> 행도 항목이 아니라 위치로 짝지어지기 때문에, 재사용된 행 요소가 다른 항목을 보여 주게 될 수 있습니다.</li>
         <li>새 빌드에서 더는 설정하지 않는 속성이라도 제거되지는 않습니다.</li>
       </ul>
       <div class="docs-callout"><strong>주의:</strong> 컴포넌트 함수 안에서 선언한 상태는 함수가 다시 실행되므로 초기화됩니다. 유지해야 하는 상태는 컴포넌트 바깥에 두세요.</div>
-      <p><strong>명시적 호출 형태.</strong> <code>forceUpdate(App(), parent)</code>는 <code>parent</code> 안의 트리 하나를 다시 만들고 그 루트를 반환합니다. 이후 호출을 위해 루트를 등록하지는 않습니다. <code>hydrate()</code>처럼 루트가 <code>parent</code>의 첫 번째 노드일 것으로 가정하며, 첫 노드의 태그가 다르면 교체됩니다.</p>
+      <p><strong>명시적 호출 형태.</strong> <code>forceUpdate(App(), parent)</code>는 <code>parent</code> 안의 트리 하나를 다시 만들고 그 루트를 반환합니다. <code>render()</code>나 <code>hydrate()</code>가 <code>parent</code>에 남긴 루트에서 시작합니다. <code>&lt;script&gt;</code>처럼 그 주변에 있는 노드는 건드리지 않고, 태그가 바뀐 루트는 그 자리에서 교체됩니다. 한 부모에 루트가 여러 개 있으면 태그로만 구별할 수 있습니다. 새 루트와 태그가 같은 첫 번째 루트에서 시작하고, 그런 루트가 없으면 첫 번째 루트에서 시작하므로, 엉뚱한 루트를 다시 만들거나 교체할 수 있습니다. 이런 루트는 인수 없는 <code>forceUpdate()</code>로 다시 만들거나, 루트마다 부모를 따로 두세요. 명시적 호출 형태는 루트를 등록하지도, 등록을 옮기지도 않습니다. <code>render(App)</code>이나 <code>hydrate(App)</code>으로 만든 루트는 태그가 그대로면 등록된 채로 남으므로, 여기서 다른 트리를 넘겼더라도 인수 없는 <code>forceUpdate()</code>는 그 루트를 <code>App</code>으로 다시 만듭니다. 태그가 바뀐 루트는 등록되지 않은 루트로 교체되므로, 인수 없는 <code>forceUpdate()</code>는 그 트리를 더 이상 다시 만들지 않습니다.</p>
+      <p><code>when()</code>, <code>list()</code>, <code>region()</code>, <code>into()</code> 루트나 직접 작성한 <code>NodeModFn</code>(<code>div()</code>를 호출하더라도)처럼 태그 빌더 자체가 반환한 결과가 아닌 트리와, 아직 하이드레이션하지 않은 서버 HTML처럼 <code>render()</code>나 <code>hydrate()</code>로 만든 루트가 없는 부모는, 부모의 자식 중 공백이 아닌 첫 번째 자식부터 차례로 맞춰 봅니다. <code>hydrate()</code>와 마찬가지로 부모 안에서 트리가 맨 앞에 있어야 합니다. 다른 노드가 먼저 있으면, 그것이 <code>&lt;script&gt;</code>라도 새 트리는 그 노드 자리에 만들어지고(루트가 요소이면 그 노드를 교체합니다), 기존 트리는 그대로 남아 앱이 두 번 나타납니다. 그 노드가 같은 부모 안의 두 번째 <code>when()</code> 루트처럼 같은 종류의 다른 루트라면, 새 트리가 그 루트를 넘겨받아 그 루트는 사라지므로, 이런 루트는 루트마다 부모를 따로 두세요. <code>into()</code> 루트라면 다른 노드는 무엇이든 건드리지 않지만, 새 내용은 다음 <code>update()</code>까지만 영역에 남아 있다가 그 <code>update()</code>에서 제거됩니다. 인수 없는 <code>forceUpdate()</code>는 <code>render(App)</code>이나 <code>hydrate(App)</code>으로 렌더링한 <code>when()</code>, <code>list()</code>, <code>region()</code>, <code>into()</code> 루트를 건너뜁니다. 둘 다 요소 루트만 등록하기 때문입니다.</p>
       <p>서버에서 <code>forceUpdate()</code>는 아무 일도 하지 않습니다.</p>
     `,
       },
@@ -848,7 +859,7 @@ render(App, document.getElementById('app')!)
         <li>기존 내용 뒤에 덧붙입니다. <code>parent</code>를 비우지 않으니, 두 번 호출하면 복사본이 두 개 생깁니다.</li>
         <li><code>render()</code>가 반환될 때 트리의 <code>onMount</code>는 전부 실행을 마친 상태입니다.</li>
         <li>문서 안에 있는 요소에 렌더링하세요. <a href="#api-update"><code>update()</code></a>를 참고하세요.</li>
-        <li>루트는 <code>div(...)</code> 같은 요소여야 하고, <code>when()</code>이나 <code>list()</code>는 안 됩니다.</li>
+        <li>루트는 <code>div(...)</code> 같은 요소로 두는 편이 좋습니다. <code>when()</code>, <code>list()</code>, <code>region()</code>, <code>into()</code> 루트도 렌더링되고 업데이트되지만, 이때 <code>render()</code>는 요소 대신 주석을 반환하고, 인수 없는 <code>forceUpdate()</code>는 그 루트를 다시 만들지 않습니다.</li>
         <li><code>index</code>는 내부용이며 요소가 삽입될 위치를 고르는 값이 아닙니다. 생략하세요.</li>
       </ul>
       <p><code>render(App)</code>으로 넘기는 컴포넌트는 매개변수를 받지 않아야 합니다. 필수 매개변수는 타입 오류이고, 선택 매개변수는 타입 검사는 통과하지만 런타임에 <code>render()</code>가 오류를 던집니다. props를 받는 컴포넌트는 감싸서 넘기세요.</p>
@@ -872,6 +883,7 @@ hydrate(App, document.getElementById('root')!)
 `)}
       <ul>
         <li>서버와 같은 컴포넌트, 같은 데이터를 쓰세요.</li>
+        <li><code>src</code>(<code>&lt;img&gt;</code>는 제외), <code>srcdoc</code>, <code>&lt;object&gt;</code>의 <code>data</code>, SVG 속성, 그리고 <code>data-*</code>, <code>aria-*</code>처럼 같은 이름의 프로퍼티가 없는 속성은, 서버 HTML에 이미 들어 있는 값이면 다시 쓰지 않습니다. 그래서 서버가 만든 <code>&lt;iframe&gt;</code>이나 <code>&lt;video&gt;</code>는 다시 로드되지 않고, <code>hydrate()</code>가 거기에 추가하는 핸들러(<code>&lt;iframe&gt;</code>의 <code>onLoad</code>나 <code>&lt;video&gt;</code>의 <code>onLoadedData</code> 등)는 <code>hydrate()</code> 이후에 발생하는 이벤트에만 실행됩니다. <code>title</code>, <code>value</code>, <code>checked</code> 같은 다른 프로퍼티는 다시 씁니다. 그래서 빌드가 <code>value</code>를 설정하면, 서버가 렌더링한 입력란에 <code>hydrate()</code>가 실행되기 전에 입력한 텍스트는, 빌드가 설정하는 값이 서버가 렌더링한 값과 같더라도 교체됩니다. 빌드에 <code>checked</code>가 있으면 그전에 체크한 체크박스도 되돌려집니다.</li>
         <li>전용 컨테이너에 하이드레이션하세요. 공백은 괜찮지만 앱의 루트가 첫 번째 노드여야 합니다. 다른 노드가 먼저 있으면 Nuclo가 그 노드를 교체하고, 서버가 만든 복사본은 그대로 남습니다.</li>
         <li><code>render()</code>와 마찬가지로 <code>App()</code>이 아니라 <code>App</code>을 넘겨야 나중에 <code>forceUpdate()</code>가 루트를 다시 만들 수 있습니다. <code>App</code>은 매개변수를 받지 않아야 하며, 선택 매개변수가 있어도 <code>hydrate()</code>는 아무것도 연결하지 않고 조용히 끝납니다. props를 받는 컴포넌트는 감싸서 넘기세요. <code>hydrate(() =&gt; Page(props), root)</code>처럼요.</li>
         <li>서버가 렌더링한 HTML이 없다면 <code>render()</code>를 쓰세요.</li>
@@ -934,7 +946,7 @@ hydrate(App, document.getElementById('root')!)
         <li>서버에서는 <code>render()</code>를 호출하지 마세요. 모두가 공유하는 <code>document.body</code>에 덧붙게 됩니다.</li>
       </ul>
       <h3><code>renderToString()</code></h3>
-      <p>빌더(<code>App()</code>), 컴포넌트(<code>App</code>), DOM 노드를 받습니다. <code>null</code>과 <code>undefined</code>는 <code>""</code>를 반환하고, 루트는 요소여야 합니다. <code>renderToString(Page)</code>처럼 넘기는 컴포넌트는 매개변수를 받지 않아야 하므로, 데이터가 필요하다면 <code>Page(user)</code>를 넘기세요.</p>
+      <p>빌더(<code>App()</code>), 컴포넌트(<code>App</code>), DOM 노드를 받습니다. <code>null</code>과 <code>undefined</code>는 <code>""</code>를 반환합니다. 루트는 요소여야 합니다. <code>when()</code>, <code>list()</code>, <code>region()</code>, <code>into()</code> 루트를 넘기면 그 내용 없이 주석만 반환하고, 콘솔에도 아무것도 기록하지 않습니다. <code>renderToString(Page)</code>처럼 넘기는 컴포넌트는 매개변수를 받지 않아야 하므로, 데이터가 필요하다면 <code>Page(user)</code>를 넘기세요.</p>
       ${code("example.ts", `
 renderToString(p('Hello'))
 // '<p><!-- text-0 -->Hello</p>'

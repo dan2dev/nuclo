@@ -1,9 +1,10 @@
-import { clearBetweenMarkers, safeRemoveChild } from "../shared/dom";
+import { clearBetweenMarkers, removeRange, afterCleanup } from "../shared/dom";
 import { renderContentItems } from "../when/runtime";
 import { isHydrating, peekChild, setCursor } from "../hydration";
 import { isSerializing, serializingScratch } from "../shared/serializing";
 import { applyModifiers } from "../element/factory";
 import { isMounted, setNodeDisposer } from "../element/lifecycle";
+import { useRegions } from "../update/scope";
 import type { NodeModifier } from "../element/modifiers";
 
 /**
@@ -24,13 +25,15 @@ export interface ViewRuntime {
    * like everything else that points into the DOM: a view outlives a region
    * wiped behind nuclo's back, and must not keep that layout in memory. A
    * region collected under a view leaves it orphaned until the next region
-   * with its id takes it — see takeOrphans().
+   * with its id takes it — see registerRegion().
    */
   region: WeakRef<RegionRuntime<ElementTagName>> | null;
-  /** Its entry in the waiting list, while it waits. */
-  pendingRef: WeakRef<Comment> | null;
-  /** Its entry in the placed list, while a region holds it. */
-  placedRef?: WeakRef<Comment> | null;
+  /**
+   * Its entry in the registry's list for its id (see Registry), from the
+   * moment it is attached until it is removed. A view re-run on its anchor
+   * takes the entry over, and with it its place in arrival order.
+   */
+  ref: WeakRef<Comment> | null;
   /**
    * First and last top-level node of its content between the region's
    * markers, both null when the content produced nothing. Top-level nodes are
@@ -68,12 +71,13 @@ export interface RegionRuntime<TTagName extends ElementTagName = ElementTagName>
   showingEmpty: boolean;
   /**
    * Server markup between the markers that no into() has claimed yet, and the
-   * cursor to claim it from. Null outside a hydration pass. The region's own
-   * host cursor is parked past the end marker as usual — the host keeps
-   * hydrating its later children — so claiming swaps this one in and out.
+   * cursor to claim it from. Non-null exactly while the region is claiming,
+   * which only happens in a hydration pass (at the end marker once all of it
+   * is claimed). The region's own host cursor is parked past the end marker
+   * as usual — the host keeps hydrating its later children — so claiming
+   * swaps this one in and out.
    */
   claimCursor: Node | null;
-  claiming: boolean;
   /**
    * Views that arrived while one was being placed — a view's content placing
    * another view into the same region. Placed once the first is done, in
@@ -88,10 +92,15 @@ export interface RegionRuntime<TTagName extends ElementTagName = ElementTagName>
  * registry: the id map holds only a WeakRef to the start marker (which the DOM
  * holds strongly while it is in the tree) and the runtime hangs off it in a
  * WeakMap, so dropping the subtree drops the runtime, its host and its
- * content. Views waiting for a region are kept the same way, by a WeakRef to
- * their anchor, and so are the views a region shows: a view holds its region
- * only weakly, so the placed list is how a region that takes the id over
- * finds the views of one that was collected.
+ * content. Views are kept the same way, by a WeakRef to their anchor, in one
+ * list per id and in arrival order, whether they wait or are shown: a view
+ * holds its region only weakly, so that list is also how a region that takes
+ * the id over finds the views of one that was collected — every view on it
+ * with no live region is the new region's to take.
+ *
+ * No FinalizationRegistry prunes it: update() lets go of what left the
+ * document (pruneRegions()), and registering a region drops the collected
+ * entries for its id.
  *
  * This registry belongs to one page. On a server the same module scope serves
  * every request and every user at once, so a server tree never touches it —
@@ -101,14 +110,12 @@ export interface RegionRuntime<TTagName extends ElementTagName = ElementTagName>
 interface Registry {
   /** region id → start marker of the live region. */
   regions: Map<string, WeakRef<Comment>>;
-  /** region id → anchors of the views waiting for it, in arrival order. */
-  pending: Map<string, Set<WeakRef<Comment>>>;
-  /** region id → anchors of the views a region with this id shows or hides, in arrival order. */
-  placed: Map<string, Set<WeakRef<Comment>>>;
+  /** region id → anchors of every view for it, waiting or shown, in arrival order. */
+  views: Map<string, Set<WeakRef<Comment>>>;
 }
 
 function emptyRegistry(): Registry {
-  return { regions: new Map(), pending: new Map(), placed: new Map() };
+  return { regions: new Map(), views: new Map() };
 }
 
 const page: Registry = emptyRegistry();
@@ -126,18 +133,42 @@ function registry(): Registry {
   return reg;
 }
 
+/** Page entries added since the last sweep, and how many to add before the next. */
+let added = 0;
+let sweepAt = 64;
+
 /**
- * Prunes the page registry once a marker is collected — the case nuclo never
- * saw the removal (a container's innerHTML wiped). A region's entry goes by
- * id; a waiting view's entry is unregistered as soon as it is placed or its
- * anchor is removed, so only the wiped ones ever reach the callback.
+ * Drops page entries whose marker was collected (a tree wiped behind nuclo's
+ * back, no update() since) once as many were added as the last sweep kept:
+ * amortized O(1) per registration, like track(). Entries of wiped trees not
+ * collected yet do not count as kept (a burst of them would put the next
+ * sweep off by as many), and a wiped view stops waiting. A request-scoped
+ * registry dies with its render.
  */
-const markerFinalizer = typeof FinalizationRegistry !== "undefined"
-  ? new FinalizationRegistry<{ id: string; ref: WeakRef<Comment>; waiting: boolean }>(({ id, ref, waiting }) => {
-      if (waiting) forgetPending(page, id, ref);
-      else if (page.regions.get(id) === ref) page.regions.delete(id);
-    })
-  : null;
+function noteEntry(reg: Registry) {
+  if (reg !== page || ++added < sweepAt) return;
+  let live = 0;
+  for (const [id, ref] of reg.regions) {
+    const marker = ref.deref();
+    if (!marker) reg.regions.delete(id);
+    else if (!dropped(marker)) live++;
+  }
+  for (const [id, listed] of reg.views) {
+    for (const ref of listed) {
+      const anchor = ref.deref();
+      if (!anchor) listed.delete(ref);
+      else if (!dropped(anchor)) live++;
+      else {
+        const view = viewAt(ref);
+        if (!view) listed.delete(ref);
+        else if (!regionOf(view)) delist(view);
+      }
+    }
+    if (listed.size === 0) reg.views.delete(id);
+  }
+  added = 0;
+  sweepAt = Math.max(64, live);
+}
 
 /** Regions holding unclaimed server markup, swept when the pass ends. */
 const claimingRegions: Array<RegionRuntime<ElementTagName>> = [];
@@ -152,7 +183,8 @@ const claimingRegions: Array<RegionRuntime<ElementTagName>> = [];
  * other registry applies on update().
  */
 function dropped(marker: Comment) {
-  return isMounted(marker) && !marker.isConnected;
+  // isConnected first: it is a flag read, and nearly every marker is in.
+  return !marker.isConnected && isMounted(marker);
 }
 
 /** Unregisters a region; its views go back to waiting for the next one with this id. */
@@ -166,8 +198,8 @@ export function dropRegion(rt: RegionRuntime<ElementTagName>) {
   for (const view of shown) {
     detach(view);
     // A view whose own tree was wiped along with the region has no one left
-    // to wait for.
-    if (!dropped(view.anchor)) pendView(view);
+    // to wait for. The others wait in the list, for the next one with this id.
+    if (dropped(view.anchor)) delist(view);
   }
 }
 
@@ -179,21 +211,9 @@ export function dropRegion(rt: RegionRuntime<ElementTagName>) {
  */
 export function pruneRegions() {
   const reg = registry();
-  for (const [id, waiting] of reg.pending) {
-    for (const ref of waiting) {
-      const anchor = ref.deref();
-      if (anchor && !dropped(anchor)) continue;
-      waiting.delete(ref);
-      if (!isSerializing()) markerFinalizer?.unregister(ref);
-      const view = anchor && viewsByAnchor.get(anchor)?.find((v) => v.pendingRef === ref);
-      if (view) view.pendingRef = null;
-    }
-    if (waiting.size === 0) reg.pending.delete(id);
-  }
-  for (const [id, placed] of reg.placed) {
-    for (const ref of placed) if (!ref.deref()) placed.delete(ref);
-    if (placed.size === 0) reg.placed.delete(id);
-  }
+  // Regions first: a region wiped together with its views lets them go
+  // before the views below are looked at, so none of them is taken out of a
+  // wiped region (removeView() would only drop that region, see there).
   for (const [id, ref] of reg.regions) {
     const marker = ref.deref();
     if (!marker) {
@@ -201,16 +221,25 @@ export function pruneRegions() {
       continue;
     }
     const rt = runtimeByMarker.get(marker);
-    if (!rt) continue;
-    if (dropped(marker)) {
-      dropRegion(rt);
-      continue;
+    if (rt && dropped(marker)) dropRegion(rt);
+  }
+  for (const [id, listed] of reg.views) {
+    for (const ref of listed) {
+      const anchor = ref.deref();
+      if (anchor && !dropped(anchor)) continue;
+      // A collected anchor's view is in no region: a region holds its views,
+      // and with them their anchors. A wiped one's content comes out of the
+      // region it is in.
+      const view = viewAt(ref);
+      if (view) removeView(view);
+      else listed.delete(ref);
     }
-    for (const view of [...rt.hidden, ...rt.views]) if (dropped(view.anchor)) removeView(view);
+    if (listed.size === 0 && reg.views.get(id) === listed) reg.views.delete(id);
   }
 }
 
 export function registerRegion<TTagName extends ElementTagName>(runtime: RegionRuntime<TTagName>) {
+  useRegions();
   const rt = runtime as unknown as RegionRuntime<ElementTagName>;
   const reg = registry();
   const previous = reg.regions.get(rt.id)?.deref();
@@ -221,63 +250,29 @@ export function registerRegion<TTagName extends ElementTagName>(runtime: RegionR
   // distinguishes that from the ordinary case of a replaced tree re-using its
   // id.
   if (previous && previous !== rt.startMarker && previous.isConnected) {
-    console.warn(
-      `nuclo: two regions share the id "${rt.id}". Every into("${rt.id}", …) now ` +
-        "goes to the one built last; the other stays empty. Give each region its own id.",
-    );
+    console.warn(`nuclo: two regions share the id "${rt.id}"; into() fills the last one built. Give each its own id.`);
   } else if (previous && previous !== rt.startMarker && dropped(previous)) {
     // The id is being re-used by the replacement of a wiped tree: views that
     // were showing in the old region (from trees still alive) come over.
     const old = runtimeByMarker.get(previous);
     if (old) dropRegion(old);
   }
-  const known = runtimeByMarker.has(rt.startMarker);
-  const ref = new WeakRef(rt.startMarker);
-  reg.regions.set(rt.id, ref);
+  reg.regions.set(rt.id, new WeakRef(rt.startMarker));
+  noteEntry(reg);
   runtimeByMarker.set(rt.startMarker, rt);
-  // The finalizer prunes the page-lifetime map only; the request-scoped one is
-  // dropped wholesale when the render ends. A marker re-registered by a later
-  // pass is already on the finalizer's books.
-  if (!known && !isSerializing()) markerFinalizer?.register(rt.startMarker, { id: rt.id, ref, waiting: false });
   setNodeDisposer(rt.startMarker, onMarkerDisposed);
-  if (rt.claiming) claimingRegions.push(rt);
-  // The region takes the views that were waiting for it, in the order they
-  // arrived — then those of an earlier region with this id that was collected
-  // before nuclo saw it go, as update() would have handed them on.
-  const waiting = reg.pending.get(rt.id);
-  if (waiting) {
-    reg.pending.delete(rt.id);
-    for (const anchorRef of waiting) {
-      if (!isSerializing()) markerFinalizer?.unregister(anchorRef);
-      const view = waitingView(anchorRef, rt.id);
-      if (!view) continue;
-      view.pendingRef = null;
-      addView(rt, view, null);
-    }
+  if (rt.claimCursor) claimingRegions.push(rt);
+  // The region takes, in arrival order, every view for its id that has no
+  // live region: the ones waiting for it, and those of an earlier region with
+  // this id that was collected before nuclo saw it go. Entries whose anchor
+  // was collected go, so ids re-registered without update() stay bounded.
+  const listed = reg.views.get(rt.id);
+  if (!listed) return;
+  for (const ref of listed) {
+    const view = viewAt(ref);
+    if (!view) listed.delete(ref);
+    else if (!regionOf(view) && !dropped(view.anchor)) addView(rt, view, null);
   }
-  for (const view of takeOrphans(reg, rt.id)) addView(rt, view, null);
-}
-
-/**
- * The views whose region with this id was collected — a layout wiped behind
- * nuclo's back with no update() since — in arrival order, taken off the
- * placed list. Views wiped along with it are left behind.
- */
-function takeOrphans(reg: Registry, id: string): ViewRuntime[] {
-  const placed = reg.placed.get(id);
-  if (!placed) return [];
-  const orphans: ViewRuntime[] = [];
-  for (const ref of placed) {
-    const anchor = ref.deref();
-    const view = anchor && viewsByAnchor.get(anchor)?.find((v) => v.placedRef === ref);
-    if (view && regionOf(view)) continue;
-    placed.delete(ref);
-    if (!view) continue;
-    detach(view);
-    if (!dropped(view.anchor)) orphans.push(view);
-  }
-  if (placed.size === 0) reg.placed.delete(id);
-  return orphans;
 }
 
 /**
@@ -316,45 +311,50 @@ export function liveRegionAt(start: Comment, end: Comment): RegionRuntime<Elemen
   return rt && rt.endMarker === end ? rt : undefined;
 }
 
-/** How many views are waiting for a region with this id (for tests). */
+/**
+ * How many entries for this id no live region shows (for tests): the views
+ * waiting for one, plus any entry the registry failed to let go of.
+ */
 export function pendingViewCount(id: string) {
-  return registry().pending.get(id)?.size ?? 0;
+  let count = 0;
+  for (const ref of registry().views.get(id) ?? []) {
+    const view = viewAt(ref);
+    if (!view || !regionOf(view)) count++;
+  }
+  return count;
 }
 
-/** The still-waiting view behind a pending entry, or nothing once its anchor is gone or it was placed. */
-function waitingView(ref: WeakRef<Comment>, id: string): ViewRuntime | undefined {
+/** The view behind a registry entry, or nothing once its anchor is collected. */
+function viewAt(ref: WeakRef<Comment>): ViewRuntime | undefined {
   const anchor = ref.deref();
-  if (!anchor || dropped(anchor)) return undefined;
-  return viewsByAnchor.get(anchor)?.find((v) => v.id === id && v.region === null);
+  return anchor && viewsByAnchor.get(anchor)?.find((v) => v.ref === ref);
 }
 
-function forgetPending(reg: Registry, id: string, ref: WeakRef<Comment>) {
-  const waiting = reg.pending.get(id);
-  if (!waiting) return;
-  waiting.delete(ref);
-  if (waiting.size === 0) reg.pending.delete(id);
-}
-
-/** Queues a view for a region that does not exist yet. */
-function pendView(view: ViewRuntime) {
-  if (view.pendingRef) return;
+/**
+ * Lists a view under its id, last in arrival order — or, taking over from
+ * `earlier` on the same anchor (a pass re-running a live tree), in its place.
+ */
+function enlist(view: ViewRuntime, earlier: ViewRuntime | null) {
+  if (earlier?.ref) {
+    view.ref = earlier.ref;
+    earlier.ref = null;
+    return;
+  }
   const reg = registry();
-  let waiting = reg.pending.get(view.id);
-  if (!waiting) reg.pending.set(view.id, (waiting = new Set()));
-  const ref = new WeakRef(view.anchor);
-  view.pendingRef = ref;
-  waiting.add(ref);
-  // The ref is its own unregister token: one registration per entry.
-  if (!isSerializing()) markerFinalizer?.register(view.anchor, { id: view.id, ref, waiting: true }, ref);
+  let listed = reg.views.get(view.id);
+  if (!listed) reg.views.set(view.id, (listed = new Set()));
+  listed.add((view.ref = new WeakRef(view.anchor)));
+  noteEntry(reg);
 }
 
-/** Takes a view off the waiting list. */
-function unpend(view: ViewRuntime) {
-  const ref = view.pendingRef;
+/** Takes a view off its id's list, for good. */
+function delist(view: ViewRuntime) {
+  const ref = view.ref;
   if (!ref) return;
-  view.pendingRef = null;
-  forgetPending(registry(), view.id, ref);
-  if (!isSerializing()) markerFinalizer?.unregister(ref);
+  view.ref = null;
+  const reg = registry();
+  const listed = reg.views.get(view.id);
+  if (listed?.delete(ref) && listed.size === 0) reg.views.delete(view.id);
 }
 
 /**
@@ -362,9 +362,10 @@ function unpend(view: ViewRuntime) {
  * or, for a region not built yet, leaves it waiting. During hydration the
  * anchor may be one claimed from a live tree, whose earlier views are then
  * replaced: a view still shown by its region reclaims that content in place,
- * and one still waiting keeps its place in the waiting list.
+ * and every one keeps its place in arrival order.
  */
 export function attachViews(anchor: Comment, views: ViewRuntime[]) {
+  useRegions();
   const earlier = viewsByAnchor.get(anchor);
   for (const old of earlier ?? []) {
     if (!views.some((view) => view.id === old.id)) removeView(old);
@@ -373,17 +374,9 @@ export function attachViews(anchor: Comment, views: ViewRuntime[]) {
   setNodeDisposer(anchor, onMarkerDisposed);
   for (const view of views) {
     const before = earlier?.find((v) => v.id === view.id) ?? null;
-    if (before) {
-      view.pendingRef = before.pendingRef;
-      before.pendingRef = null;
-    }
+    enlist(view, before);
     const rt = getRegion(view.id);
-    if (rt) {
-      unpend(view);
-      addView(rt, view, before);
-    } else {
-      pendView(view);
-    }
+    if (rt) addView(rt, view, before);
   }
 }
 
@@ -403,37 +396,11 @@ function regionOf(view: ViewRuntime): RegionRuntime<ElementTagName> | null {
   return view.region?.deref() ?? null;
 }
 
-/**
- * Records that `rt` shows `view`. A view taking over from `earlier` on the
- * same anchor (a pass re-running a live tree) takes over its placed entry too,
- * and with it its place in arrival order.
- */
-function showIn(view: ViewRuntime, rt: RegionRuntime<ElementTagName>, earlier: ViewRuntime | null = null) {
-  view.region = new WeakRef(rt);
-  if (earlier?.placedRef) {
-    view.placedRef = earlier.placedRef;
-    earlier.placedRef = null;
-  }
-  if (view.placedRef) return;
-  const reg = registry();
-  let placed = reg.placed.get(view.id);
-  if (!placed) reg.placed.set(view.id, (placed = new Set()));
-  view.placedRef = new WeakRef(view.anchor);
-  placed.add(view.placedRef);
-}
-
+/** Takes a view out of its region's books; it stays listed under its id. */
 function detach(view: ViewRuntime) {
   view.region = null;
   view.first = null;
   view.last = null;
-  const ref = view.placedRef;
-  if (!ref) return;
-  view.placedRef = null;
-  const reg = registry();
-  const placed = reg.placed.get(view.id);
-  if (!placed) return;
-  placed.delete(ref);
-  if (placed.size === 0) reg.placed.delete(view.id);
 }
 
 /** Records which nodes a view just produced: everything between `before` and `stop`. */
@@ -494,7 +461,7 @@ function placeView(rt: RegionRuntime<ElementTagName>, view: ViewRuntime, earlier
     const h = rt.hidden.indexOf(earlier);
     if (h !== -1) {
       rt.hidden[h] = view;
-      showIn(view, rt, earlier);
+      view.region = earlier.region;
       earlier.region = null;
       return;
     }
@@ -514,19 +481,18 @@ function placeView(rt: RegionRuntime<ElementTagName>, view: ViewRuntime, earlier
     }
     rt.views.length = 0;
     rt.showingEmpty = false;
-    rt.claiming = false;
     rt.claimCursor = null;
   }
   rt.views.push(view);
-  showIn(view, rt);
-  if (isHydrating() && rt.claiming) {
+  view.region = new WeakRef(rt);
+  if (isHydrating() && rt.claimCursor) {
     const { before, cursor } = claimAt(rt, view.content);
     setRange(view, before, cursor);
   } else {
     // A view built fresh while the region is still claiming (a when() branch
     // the server did not render) goes in ahead of the unclaimed server
     // markup, or the sweep would take it for leftovers.
-    const at = rt.claiming && rt.claimCursor ? rt.claimCursor : rt.endMarker;
+    const at = rt.claimCursor ?? rt.endMarker;
     const before = at.previousSibling!;
     renderContentItems(view.content, rt.host, rt.index, at);
     setRange(view, before, at);
@@ -579,12 +545,8 @@ function claimRange(
   setCursor(parent, from === stop ? boundary : from);
   try {
     for (const item of content) applyModifiers(rt.host, [item as NodeModifier<ElementTagName>], rt.index);
-    let leftover = peekChild(parent);
-    while (leftover && leftover !== boundary) {
-      const next: Node | null = leftover.nextSibling;
-      safeRemoveChild(leftover);
-      leftover = next;
-    }
+    // Drop what the content did not claim.
+    removeRange(peekChild(parent), boundary);
   } finally {
     parent.removeChild(boundary);
     setCursor(parent, hostCursor);
@@ -608,7 +570,7 @@ function reclaimView(rt: RegionRuntime<ElementTagName>, view: ViewRuntime, earli
   const stop = boundaryAfter(rt, earlier);
   const before = claimRange(rt, view.content, earlier.first?.deref() ?? stop, stop);
   rt.views[rt.views.indexOf(earlier)] = view;
-  showIn(view, rt, earlier);
+  view.region = earlier.region;
   detach(earlier);
   setRange(view, before, stop);
   stamp(rt);
@@ -632,10 +594,14 @@ export function reclaimEmpty(rt: RegionRuntime<ElementTagName>) {
 
 /** Takes a view's content out of its region; the region falls back to `empty` when none is left. */
 function removeView(view: ViewRuntime) {
-  unpend(view);
+  delist(view);
   const rt = regionOf(view);
-  if (!rt) {
+  if (!rt || dropped(rt.startMarker)) {
     // Waiting, or orphaned by a collected region: nothing left to take out.
+    // A region wiped behind nuclo's back is dropped, as on a lookup, so
+    // nothing is rebuilt or mounted in it: update() may not have pruned it
+    // yet, and never prunes one whose id a duplicate region took over.
+    if (rt) dropRegion(rt);
     detach(view);
     return;
   }
@@ -649,22 +615,26 @@ function removeView(view: ViewRuntime) {
   if (i !== -1) {
     rt.views.splice(i, 1);
     const last = view.last?.deref();
-    const stop = last ? last.nextSibling : null;
-    let node = view.first?.deref() ?? null;
-    while (node && node !== stop) {
-      const next: Node | null = node.nextSibling;
-      safeRemoveChild(node);
-      node = next;
-    }
+    removeRange(view.first?.deref() ?? null, last ? last.nextSibling : null);
   }
   detach(view);
   if (i === -1) return;
-  if (rt.views.length > 0 || rt.claiming) {
+  if (rt.views.length > 0 || rt.claimCursor) {
     // Mid-hydration the sweep decides, once it knows which views stayed.
     stamp(rt);
     return;
   }
-  // The view underneath shows again, rebuilt; with none left, `empty` does.
+  // Once the removal is over: the walk taking this view out may still have
+  // the region's start marker to visit, and drop the region there (its
+  // hidden views go back to waiting with it), or an onDestroy may move the
+  // region out of the removed tree first.
+  afterCleanup(() => refill(rt));
+}
+
+/** The view underneath shows again, rebuilt; with none left, `empty` does. */
+function refill(rt: RegionRuntime<ElementTagName>) {
+  // Dropped meanwhile, or no longer empty.
+  if (runtimeByMarker.get(rt.startMarker) !== rt || dropped(rt.startMarker) || rt.views.length > 0 || rt.showingEmpty) return;
   const underneath = rt.hidden.pop();
   if (underneath) addView(rt, underneath, null);
   else showEmpty(rt);
@@ -699,17 +669,11 @@ export function sweepRegions() {
   for (const rt of claimingRegions) {
     // A region torn down mid-pass (inside a when() branch the client did not
     // keep) is no longer the one under its marker; nothing of it is settled.
-    if (rt.claiming && runtimeByMarker.get(rt.startMarker) === rt) {
-      let leftover = rt.claimCursor;
-      while (leftover && leftover !== rt.endMarker) {
-        const next: Node | null = leftover.nextSibling;
-        safeRemoveChild(leftover);
-        leftover = next;
-      }
+    if (rt.claimCursor && runtimeByMarker.get(rt.startMarker) === rt) {
+      removeRange(rt.claimCursor, rt.endMarker);
       // A region the client left with no views at all falls back to `empty`.
       if (rt.views.length === 0 && !rt.showingEmpty) showEmpty(rt);
     }
-    rt.claiming = false;
     rt.claimCursor = null;
   }
   claimingRegions.length = 0;

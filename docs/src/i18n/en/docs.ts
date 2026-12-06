@@ -190,7 +190,7 @@ render(Card, document.body)
         <li><code>div(isAdmin &amp;&amp; span('Admin'))</code> renders the text "false". Write <code>div(when(() =&gt; isAdmin, span('Admin')))</code>.</li>
         <li>Arrays are not children. Spread them: <code>ul(...names.map((n) =&gt; li(n)))</code>. For lists that change, use <code>list()</code>.</li>
         <li>A local variable with a tag name hides the builder. Inside <code>function Row(label: string)</code>, <code>label(...)</code> is not callable. Rename locals such as <code>label</code>, <code>title</code>, <code>data</code>, <code>p</code>, <code>a</code> and <code>i</code>.</li>
-        <li>Browsers expose every element that has an <code>id</code> as a global variable. If the page contains <code>&lt;main id="main"&gt;</code> before Nuclo loads, Nuclo leaves that global in place, so <code>main(...)</code> throws a <code>TypeError</code>. Use other ids.</li>
+        <li>Browsers expose every element that has an <code>id</code> as a global variable. The builders take precedence: with <code>&lt;main id="main"&gt;</code> on the page, <code>main(...)</code> is still the builder. Reach that element with <code>document.getElementById('main')</code>.</li>
       </ul>
       <h3>Custom modifiers</h3>
       <p>A function that declares at least one parameter runs once, in argument order, while the element is being built. Its first argument is the element. The second is an internal index, so do not rely on it. If it returns a string or number, that becomes text. A <code>Node</code> is appended. An object is applied as attributes.</p>
@@ -328,7 +328,7 @@ const search = input({
 `)}
       <ul>
         <li>TypeScript infers the event type from the key and the element. <code>e.currentTarget</code> and <code>this</code> are the element.</li>
-        <li>Nuclo sets the native property, so <code>onClick</code> becomes <code>el.onclick</code>. There is one handler per event: a later <code>onClick</code> replaces an earlier one.</li>
+        <li>Nuclo sets the native property, so <code>onClick</code> becomes <code>el.onclick</code>. There is one handler per event: a later <code>onClick</code> replaces an earlier one. In most rows of a <code>list()</code> with two or more items, the handler is not on <code>el.onclick</code>: one capture listener per event type on the list's parent finds it, and it runs from a listener on its own element when the event gets there. See <a href="#api-list">Event handlers in rows</a>.</li>
         <li><code>onDoubleClick</code> and <code>onDblClick</code> both mean <code>dblclick</code>. Lowercase keys such as <code>onclick</code> are type errors.</li>
         <li>A name that is not a known event listens to its lowercase form: <code>onMyEvent</code> listens to <code>"myevent"</code>.</li>
         <li>Errors thrown by the handler are not caught.</li>
@@ -664,6 +664,15 @@ update() // same <li>, its class is now "done"
       <p>Any iterable works: arrays, <code>Set</code>, generators and <code>map.values()</code>. Returning the same array or <code>Set</code> each time is fine. An iterator, such as a generator or <code>map.values()</code>, is used up after one pass, so create it inside <code>items()</code> on every call. Iterating a <code>Map</code> directly creates new <code>[key, value]</code> arrays each time, so every row is rebuilt. Use <code>map.values()</code> instead.</p>
       <h3>Placement</h3>
       <p>Rows appear where <code>list()</code> sits among its siblings, between two comment markers. Other children of the parent are not touched. <code>list()</code> also works inside SVG builders.</p>
+      <h3>Event handlers in rows</h3>
+      <p>Once a <code>list()</code> has two or more items, it builds its rows from a template when it can, and most of those rows do not keep their <code>on*</code> handlers on their elements, so a thousand rows do not cost thousands of handlers. One capture listener per event type, on the list's parent element, finds the handlers that an event will reach. Each handler then runs from a listener that the event meets on the handler's own element. <code>this</code>, <code>e.currentTarget</code>, <code>e.eventPhase</code>, <code>stopPropagation()</code>, <code>return false</code>, thrown errors and the order against listeners on other elements work as they do for the element's own handler. What differs:</p>
+      <ul>
+        <li>On its own element, the handler runs after the listeners your code added to that element, so <code>stopImmediatePropagation()</code> in one of them stops it too.</li>
+        <li><code>el.onclick</code> reads <code>null</code>, and setting it to <code>null</code> does not remove the handler. A function set there runs instead of the handler until <code>el.onclick</code> is <code>null</code> again. To turn a handler off, have it check a flag in your state: <code>update()</code> does not change the handlers of a row it keeps.</li>
+        <li>A handler's element is found by its place in the row: at each level below the row, down to the element, the tag and the position among the siblings with that tag. Moving, adding or removing an element by hand can change these places, for its later siblings with the same tag and for everything inside an element whose place changes. Each element gets the handler of the place it then holds, in its own row or in another one. For example, in rows <code>tr(td(a(...)), td(a(...)))</code>, a <code>td</code> inserted by hand in front of the cells gives the first link the second link's handler, and the second link none. An element moved out of the rows gets none, and a row that is no longer a direct child of the element holding the list's comment markers runs none of its own. A list whose nodes your code wrapped in an element inside the list's parent keeps its handlers. A list moved out of that parent runs none of the handlers its rows keep off their elements until it is put back, rows added later included, while <code>update()</code> keeps updating it if it stays in the document.</li>
+        <li>A template row's attributes can come out of <code>outerHTML</code> in another order than those of the same row built on its own.</li>
+      </ul>
+      <p>Until the list first has two items, rows are built the normal way, with the handlers on their elements. So a <code>list()</code> that only ever has one item, such as a parent page's <code>outlet()</code>, never shares listeners. <code>router.outlet()</code> has one row per open layer, so the page of a layer opened with <code>push()</code> can share them. From then on, so can a later page with the same structure as that page, even a base page that <code>go()</code> or a link shows as the outlet's only row, until the outlet builds a page of another structure. A row of another structure, or an item you skip with <code>null</code>, turns the template off: from there on, rows are built the normal way, with the handlers on their elements, until <code>forceUpdate()</code> rebuilds the list. A row keeps all its handlers on its elements if it has a <code>when()</code>, an <code>on()</code> modifier, a handler for an event its element has no property for (such as <code>onMyEvent</code>), or a touch, wheel or <code>webkit</code>-prefixed handler. So do rows that <code>hydrate()</code> claims, rows that <code>forceUpdate()</code> rebuilds, and the rows of a list built straight into a <code>DocumentFragment</code> other than a shadow root.</p>
     `,
       },
       {
@@ -886,17 +895,19 @@ forceUpdate() // same <h1> element, now "Olá"
     `,
         render: () => Live("api-force-update"),
         afterContent: `
-      <p>With no arguments, <code>forceUpdate()</code> rebuilds every root rendered with <code>render(App)</code> or <code>hydrate(App)</code>. Roots rendered with <code>render(App())</code> are skipped. If a component throws, the error is logged and that root keeps its old DOM. An error thrown later, while the new build is applied, is logged too, but the parts already patched stay patched.</p>
+      <p>With no arguments, <code>forceUpdate()</code> rebuilds every element root rendered with <code>render(App)</code> or <code>hydrate(App)</code> that is in the document. A root that is not in the document when it runs is skipped, and later calls with no arguments skip it too, even after you attach it. Roots rendered with <code>render(App())</code> are skipped. If a component throws, the error is logged and that root keeps its old DOM. An error thrown later, while the new build is applied, is logged too, but the parts already patched stay patched.</p>
       <h3>What stays and what changes</h3>
       <ul>
-        <li>Children are matched in order, by tag. A matching element is reused, so focus and typed input values stay, and its <code>onMount</code> hooks do not run again. Once one child's tag differs, that child and every later sibling are built fresh.</li>
+        <li>Children are matched in order: each new child is compared with the first old child not yet reused, which can be an element, a text or a block such as <code>when()</code> or <code>list()</code>. An element matches an element with the same tag, a text matches any text, and a block matches a block of the same kind. Elements and blocks skip whitespace-only text. A matching element is reused, so focus stays, a typed input value stays unless the build sets <code>value</code>, and its <code>onMount</code> hooks do not run again. A child that does not match is built fresh, and the same old child is tried against the next one. So inserting a child keeps the elements after it, unless it is an element with the same tag as the next one. Removing a child, even a text such as <code>error ? 'Invalid: ' : null</code>, or replacing it with one that does not match, rebuilds the elements after it. Where tags repeat, as in a row of inputs, elements shift instead: an element can be reused for a different child, with the focus, typed value and hooks it had. To add or remove a child without touching the ones after it, wrap it in <code>when()</code>.</li>
         <li>Text, attributes, classes, styles, listeners, <code>when()</code> branches and <code>list()</code> rows follow the new build.</li>
+        <li>Values already in place are not written again for <code>src</code> (except on <code>&lt;img&gt;</code>), <code>srcdoc</code>, an <code>&lt;object&gt;</code>'s <code>data</code>, SVG attributes and attributes with no property of that name, such as <code>data-*</code> and <code>aria-*</code>. So a reused <code>&lt;iframe&gt;</code> or <code>&lt;video&gt;</code> whose <code>src</code> did not change does not reload. One that is rebuilt, as described above, loads again. Other properties, such as <code>title</code> or <code>value</code>, are written again. An <code>&lt;img&gt;</code>'s <code>src</code> is set again too, which fires its <code>load</code> event again.</li>
         <li>New elements are created, and their <code>onMount</code> hooks run. Elements the new build no longer makes are removed, and their <code>onDestroy</code> hooks run.</li>
         <li><code>list()</code> rows are matched by position too, not by item, so a reused row element can end up showing a different item.</li>
         <li>Attributes the new build no longer sets are not removed.</li>
       </ul>
       <div class="docs-callout"><strong>Watch out:</strong> state declared inside a component function is reset, because the function runs again. Keep state that must survive outside the component.</div>
-      <p><strong>Explicit form.</strong> <code>forceUpdate(App(), parent)</code> rebuilds one tree in <code>parent</code> and returns its root. It does not register the root for later calls. Like <code>hydrate()</code>, it expects the root to be the first node in <code>parent</code>. If the first node has a different tag, it is replaced.</p>
+      <p><strong>Explicit form.</strong> <code>forceUpdate(App(), parent)</code> rebuilds one tree in <code>parent</code> and returns its root. It starts at the root that <code>render()</code> or <code>hydrate()</code> left in <code>parent</code>. Nodes around it, such as a <code>&lt;script&gt;</code>, are left alone, and a root whose tag changed is replaced in place. With several roots in one parent, it can only tell them apart by tag: it starts at the first root with the new root's tag, or at the first root if none has that tag, so it can rebuild or replace the wrong root. Rebuild such roots with a bare <code>forceUpdate()</code>, or give each one its own parent. The explicit form never registers a root or moves a registration. A root from <code>render(App)</code> or <code>hydrate(App)</code> that keeps its tag stays registered, so a bare <code>forceUpdate()</code> rebuilds it from <code>App</code> again, even if you passed a different tree here. A root whose tag changed is replaced by one that is not registered, so a bare <code>forceUpdate()</code> stops rebuilding that tree.</p>
+      <p>A tree that is not a tag builder's own result, such as a <code>when()</code>, <code>list()</code>, <code>region()</code> or <code>into()</code> root or a <code>NodeModFn</code> you wrote (even one that calls <code>div()</code>), and a parent with no root from <code>render()</code> or <code>hydrate()</code>, such as server HTML that is not hydrated yet, are walked from the parent's first child that is not whitespace. As with <code>hydrate()</code>, the tree must come first there. If another node comes first, even a <code>&lt;script&gt;</code>, the new tree is built at that node, replacing it if the root is an element, and the old tree stays, so the app appears twice. If that node is another root of the same kind, such as a second <code>when()</code> root in the same parent, the new tree takes it over and that root is lost, so give each such root its own parent. For an <code>into()</code> root, any other node is left alone, but the new content stays in the region only until the next <code>update()</code>, which removes it. A bare <code>forceUpdate()</code> skips a <code>when()</code>, <code>list()</code>, <code>region()</code> or <code>into()</code> root from <code>render(App)</code> or <code>hydrate(App)</code>: they register only element roots.</p>
       <p>On the server, <code>forceUpdate()</code> does nothing.</p>
     `,
       },
@@ -925,7 +936,7 @@ render(App, document.getElementById('app')!)
         <li>It appends. It does not clear <code>parent</code>, so calling it twice adds two copies.</li>
         <li>Every <code>onMount</code> in the tree has run when <code>render()</code> returns.</li>
         <li>Render into an element that is in the document. See <a href="#api-update"><code>update()</code></a>.</li>
-        <li>The root must be an element, such as <code>div(...)</code>, not <code>when()</code> or <code>list()</code>.</li>
+        <li>Prefer an element root, such as <code>div(...)</code>. A <code>when()</code>, <code>list()</code>, <code>region()</code> or <code>into()</code> root renders and updates too, but <code>render()</code> then returns a comment instead of an element, and a bare <code>forceUpdate()</code> never rebuilds it.</li>
         <li><code>index</code> is internal. It does not choose where the element is inserted. Leave it out.</li>
       </ul>
       <p>A component passed as <code>render(App)</code> must take no parameters. A required parameter is a type error. An optional one type-checks, but <code>render()</code> throws at runtime. Wrap a component that takes props:</p>
@@ -951,6 +962,7 @@ hydrate(App, document.getElementById('root')!)
 `)}
       <ul>
         <li>Use the same component, and the same data, as the server.</li>
+        <li>Values that the server HTML already holds are not written again for <code>src</code> (except on <code>&lt;img&gt;</code>), <code>srcdoc</code>, an <code>&lt;object&gt;</code>'s <code>data</code>, SVG attributes and attributes with no property of that name, such as <code>data-*</code> and <code>aria-*</code>. So an <code>&lt;iframe&gt;</code> or <code>&lt;video&gt;</code> from the server does not reload, and a handler that <code>hydrate()</code> adds to it, such as an <code>&lt;iframe&gt;</code>'s <code>onLoad</code> or a <code>&lt;video&gt;</code>'s <code>onLoadedData</code>, runs only for events that fire after <code>hydrate()</code>. Other properties, such as <code>title</code>, <code>value</code> or <code>checked</code>, are written again. So if the build sets <code>value</code>, text typed into a server-rendered input before <code>hydrate()</code> runs is replaced, even when the value is the one the server rendered, and a <code>checked</code> in the build resets a box ticked before then.</li>
         <li>Hydrate into a dedicated container. The app's root must be its first node, although whitespace is fine. If another node comes first, Nuclo replaces that node and leaves the server copy behind.</li>
         <li>As with <code>render()</code>, pass <code>App</code>, not <code>App()</code>, so <code>forceUpdate()</code> can rebuild the root later. <code>App</code> must take no parameters. With an optional one, <code>hydrate()</code> silently attaches nothing. Wrap a component that takes props: <code>hydrate(() =&gt; Page(props), root)</code>.</li>
         <li>If there is no server HTML, use <code>render()</code>.</li>
@@ -1023,7 +1035,7 @@ hydrate(App, document.getElementById('root')!)
         <li>Do not call <code>render()</code> on the server. It appends to the shared <code>document.body</code>.</li>
       </ul>
       <h3><code>renderToString()</code></h3>
-      <p>Takes a builder (<code>App()</code>), a component (<code>App</code>) or a DOM node. <code>null</code> and <code>undefined</code> return <code>""</code>. The root must be an element. A component passed as <code>renderToString(Page)</code> must take no parameters, so pass <code>Page(user)</code> for one that takes data.</p>
+      <p>Takes a builder (<code>App()</code>), a component (<code>App</code>) or a DOM node. <code>null</code> and <code>undefined</code> return <code>""</code>. The root must be an element: a <code>when()</code>, <code>list()</code>, <code>region()</code> or <code>into()</code> root returns only a comment, without its content, and logs nothing. A component passed as <code>renderToString(Page)</code> must take no parameters, so pass <code>Page(user)</code> for one that takes data.</p>
       ${code("example.ts", `
 renderToString(p('Hello'))
 // '<p><!-- text-0 -->Hello</p>'
@@ -1118,6 +1130,16 @@ div(card, { className: 'featured' }) // className merges
 div(card, { class: 'featured' })     // replaces: only "featured" is left
 `)}
       <p><code>String(card)</code> and <code>card.className</code> both return the class names.</p>
+      <h3>Apps that do not use styles</h3>
+      <p>If your app calls none of <code>createCss</code>, <code>css</code>, <code>cx</code>, <code>variants</code>, <code>keyframes</code> or <code>globalStyle</code>, define <code>__NUCLO_STYLE__</code> as <code>false</code> in your bundler. Nuclo then skips those globals, and the style engine drops out of the bundle: about 12 KB minified, or 4.5 KB gzipped.</p>
+      ${code("vite.config.ts", `
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+`)}
+      <p>With esbuild, pass <code>--define:__NUCLO_STYLE__=false</code>. Named imports such as <code>import { css } from 'nuclo'</code> still work. A global <code>css()</code> call throws a <code>ReferenceError</code>, although the global types still declare it.</p>
     `,
       },
       {
@@ -1356,7 +1378,7 @@ function resetStyles(): void    // from 'nuclo'
         <li>Call it after <code>renderToString()</code>. Rules created during the render are included.</li>
         <li>It covers the whole process, not one page or request, and it only grows. That is safe, because class names are content hashes.</li>
         <li>Put it in <code>&lt;style id="nuclo-styles"&gt;</code>. The client reuses that element and skips the rules already in it. With another id, or none, the client adds a second stylesheet with every rule again.</li>
-        <li>The text is not escaped, so never put untrusted input into style values.</li>
+        <li>A <code>&lt;/style</code> inside a rule gets a backslash before the slash, which CSS reads as the same text, so the output cannot close the <code>&lt;style&gt;</code> element early. Nothing else is escaped, so never put untrusted input into style values.</li>
       </ul>
       <p><code>resetStyles()</code> is a test helper. It removes every rule and the <code>#nuclo-styles</code> element. Styles you created earlier keep their class names but lose their CSS. Do not call it in an app or on a server.</p>
       ${code("setup.test.ts", `

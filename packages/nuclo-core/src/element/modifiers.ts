@@ -3,15 +3,15 @@
  * text nodes, objects become attributes, functions become reactive text or
  * nested builders, Nodes are appended as-is.
  */
-import { applyAttributes } from "./attributes";
+import { applyAttributes, setReactiveClassName } from "./attributes";
 import { createReactiveTextNode, toText } from "../update/reactive-text";
 import { freezeReactiveTextNode, registerReactiveTextNode } from "../update/registry";
 import { logError } from "../shared/errors";
 import { isFunction, isNode, isObject, isPrimitive, isZeroArityFunction } from "../shared/type-guards";
-import { isHydrating, isForceHydrating, isSerializing, claimBareText, claimChild, peekChild, setCursor, skipWhitespaceText } from "../hydration";
+import { isHydrating, isSerializing, isTextMarker, claimBareText, setCursor, skipWhitespaceText } from "../hydration";
 import { isBrowser } from "../shared/environment";
 import { createMarker } from "../shared/dom";
-import { FACTORY_TAG, isEventModifier, isSvgFactory } from "./factory-meta";
+import { CLASS_BLIND, FACTORY_TAG, isEventModifier } from "./factory-meta";
 import { settleClass } from "./class-name";
 
 export type NodeModifier<TTagName extends ElementTagName = ElementTagName> =
@@ -28,32 +28,32 @@ interface ClassNameOnlyObject {
 }
 
 export function isClassNameOnlyObject(v: unknown): v is ClassNameOnlyObject {
-	return (
-		isObject(v) &&
-		!isNode(v) &&
-		'className' in v &&
-		typeof (v as { className: unknown }).className === 'string' &&
-		Object.keys(v).length === 1
-	);
-}
-
-/** `text-N` after optional leading whitespace (nuclo writes ` text-N `), without trimStart()'s copy. */
-function isTextMarker(text: string) {
-	let i = 0;
-	while (text.charCodeAt(i) <= 32) i++;
-	return text.startsWith('text-', i);
-}
-
-function nextChildIsTextComment(parent: Node) {
-	skipWhitespaceText(parent);
-	const child = peekChild(parent);
-	// textContent, not data: the SSR polyfill's `data` goes stale.
-	return !!child && child.nodeType === 8 && isTextMarker(child.textContent ?? '');
+	// The cheap typeof test first. isNode before the key walk: an element's
+	// className is a string too, and for-in would collect its hundreds of
+	// inherited keys. For a StyleResult or a plain literal, for-in reads the
+	// engine's enum cache and allocates nothing, unlike Object.keys().
+	if (!isObject(v) || typeof (v as { className?: unknown }).className !== 'string' || isNode(v)) return false;
+	let keys = 0;
+	for (const key in v) if (key !== 'className' || ++keys > 1) return false;
+	return keys === 1;
 }
 
 /**
- * Claims the text node that follows an already-claimed `<!-- text-N -->`
- * marker and patches its content to the client value.
+ * The class string of a css()/cx() resolver, as a reactive className applies
+ * it. `first`, the resolver's value already probed at build time, is used
+ * once instead of calling the resolver again.
+ */
+export function classNameOf(resolver: () => unknown, first?: unknown) {
+	return (): string => {
+		const result = first ?? resolver();
+		first = undefined;
+		return isClassNameOnlyObject(result) ? result.className : "";
+	};
+}
+
+/**
+ * Claims the text node after an already-claimed `<!-- text-N -->` marker
+ * (`next` is the node after it) and patches its content to the client value.
  *
  * The HTML parser drops empty text nodes, so SSR output for an empty string
  * has a marker with no text node after it — in that case a fresh text node is
@@ -61,10 +61,9 @@ function nextChildIsTextComment(parent: Node) {
  * Content mismatches (data changed between SSR and hydration) are patched so
  * hydration always converges on the client value.
  */
-function claimTextAfterMarker(parent: Node, expected: string): Text {
-	const next = peekChild(parent);
+function claimTextAfterMarker(parent: Node, next: Node | null, expected: string): Text {
 	if (next && next.nodeType === 3) {
-		claimChild(parent);
+		setCursor(parent, next.nextSibling);
 		if (next.textContent !== expected) {
 			next.textContent = expected;
 		}
@@ -76,6 +75,31 @@ function claimTextAfterMarker(parent: Node, expected: string): Text {
 	return created;
 }
 
+/**
+ * hydrate()/forceUpdate(): claims the text node of a primitive child and
+ * patches it to `expected`. A reactive one is bound to `resolver`. A static
+ * one in a live tree (forceUpdate(), hydrate() run again) may have been
+ * reactive in the previous build: it is pinned, or the next update() would
+ * overwrite this static text with the stale resolver's value. False when there is nothing to
+ * claim; the caller then builds the text fresh. Kept out of
+ * applyNodeModifier(), which runs for every child: claims are rare.
+ */
+function claimText(parent: Node, expected: string, resolver?: () => unknown) {
+	// Text built without hydrating carries no marker: a client render's (what
+	// forceUpdate() walks), or content built fresh mid-hydration (a region
+	// view the server did not render) that a later hydrate() walks again.
+	let text = claimBareText(parent, expected);
+	if (!text) {
+		const marker = skipWhitespaceText(parent);
+		// textContent, not data: the SSR polyfill's `data` goes stale.
+		if (!marker || marker.nodeType !== 8 || !isTextMarker(marker.textContent ?? '')) return false;
+		text = claimTextAfterMarker(parent, marker.nextSibling, expected);
+	}
+	if (resolver) registerReactiveTextNode(text, resolver, expected);
+	else freezeReactiveTextNode(text, expected);
+	return true;
+}
+
 export function applyNodeModifier<TTagName extends ElementTagName>(
 	parent: ExpandedElement<TTagName>,
 	modifier: NodeModifier<TTagName>,
@@ -84,22 +108,21 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 	if (modifier == null) return null;
 
 	if (isFunction(modifier)) {
-		// Tag factories are most function children. Their tag is one symbol read;
-		// `length` on a function is slow in JavaScriptCore, so it is asked second.
-		const factory = (modifier as { [FACTORY_TAG]?: string })[FACTORY_TAG] !== undefined;
+		// Tag factories are most function children, and one always returns its
+		// element. Their tag is one symbol read; `length` on a function is slow
+		// in JavaScriptCore, so it is asked second.
+		if ((modifier as { [FACTORY_TAG]?: string })[FACTORY_TAG] !== undefined) {
+			return (modifier as NodeModFn<TTagName>)(parent, index) as Node;
+		}
 		// Handle zero-argument functions (reactive text or reactive className)
-		if (!factory && isZeroArityFunction(modifier)) {
+		if (isZeroArityFunction(modifier)) {
 			try {
 				const v = modifier();
 
 				// A css()/cx() result (only own key: a `className` string) makes this a
 				// reactive className instead of reactive text.
 				if (isClassNameOnlyObject(v)) {
-					const classNameFn = (): string => {
-						const result = modifier();
-						return isClassNameOnlyObject(result) ? result.className : "";
-					};
-					applyAttributes(parent, { className: classNameFn } as ExpandedElementAttributes<TTagName>);
+					setReactiveClassName(parent, classNameOf(modifier, v));
 					return null;
 				}
 
@@ -109,25 +132,7 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 					// stay reactive so a later update() can fill it in. The resolver is
 					// registered raw — the notify pass renders nullish/non-primitive
 					// results as "" — so no wrapper closure is allocated per text node.
-					if (isHydrating()) {
-						const parentNode = parent as unknown as Node;
-						const expected = toText(v);
-						// forceUpdate(): client-rendered text nodes carry no marker —
-						// claim the bare text node, patch it, swap in the new resolver.
-						if (isForceHydrating()) {
-							const claimed = claimBareText(parentNode);
-							if (claimed) {
-								if (claimed.textContent !== expected) claimed.textContent = expected;
-								registerReactiveTextNode(claimed, modifier, expected);
-								return null;
-							}
-						}
-						if (nextChildIsTextComment(parentNode)) {
-							claimChild(parentNode); // skip <!-- text-N --> comment
-							registerReactiveTextNode(claimTextAfterMarker(parentNode, expected), modifier, expected);
-							return null;
-						}
-					}
+					if (isHydrating() && claimText(parent as unknown as Node, toText(v), modifier)) return null;
 					return wrapTextNode(index, createReactiveTextNode(modifier, v));
 				}
 				return null;
@@ -139,8 +144,8 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 
 		// A custom modifier may read or write the class itself: on a claimed
 		// element it must find what a fresh build would, not the previous build's
-		// class still marked stale. Factories and on() never touch the parent's.
-		if (!factory && isHydrating() && !isSvgFactory(modifier) && !isEventModifier(modifier)) {
+		// class still marked stale. on() and class-blind modifiers never touch it.
+		if (isHydrating() && !isEventModifier(modifier) && !(modifier as { [CLASS_BLIND]?: 1 })[CLASS_BLIND]) {
 			settleClass(parent as unknown as Element);
 		}
 
@@ -158,30 +163,9 @@ export function applyNodeModifier<TTagName extends ElementTagName>(
 	// Handle non-function modifiers
 	const candidate = modifier as NodeMod<TTagName>;
 	if (isPrimitive(candidate)) {
-		if (isHydrating()) {
-			const parentNode = parent as unknown as Node;
-			const expected = String(candidate);
-			// forceUpdate(): claim and patch the bare client-rendered text node.
-			// The node may have been reactive in the previous build (the tree
-			// shifted) — pin it, or the next update() would overwrite this
-			// static text with the stale resolver's value.
-			const force = isForceHydrating();
-			if (force) {
-				const claimed = claimBareText(parentNode);
-				if (claimed) {
-					freezeReactiveTextNode(claimed, expected);
-					if (claimed.textContent !== expected) claimed.textContent = expected;
-					return null;
-				}
-			}
-			if (nextChildIsTextComment(parentNode)) {
-				claimChild(parentNode); // skip <!-- text-N --> comment
-				const claimed = claimTextAfterMarker(parentNode, expected);
-				if (force) freezeReactiveTextNode(claimed, expected);
-				return null;
-			}
-		}
-		return wrapTextNode(index, document.createTextNode(String(candidate)));
+		const text = String(candidate);
+		if (isHydrating() && claimText(parent as unknown as Node, text)) return null;
+		return wrapTextNode(index, document.createTextNode(text));
 	}
 	if (isNode(candidate)) return candidate;
 	applyAttributes(parent, candidate as ExpandedElementAttributes<TTagName>);
