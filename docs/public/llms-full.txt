@@ -1,6 +1,6 @@
 # Nuclo documentation
 
-> Complete Nuclo v0.3.51 documentation as a single Markdown file, generated from https://nuclo.dev/en/docs. Nuclo is a lightweight, zero-dependency, type-safe DOM library for JavaScript and TypeScript: build UI with global tag builders, keep state in plain mutable variables, and call `update()` to sync the real DOM. No virtual DOM, no compiler, no proxies, no signals.
+> Complete Nuclo v0.3.52 documentation as a single Markdown file, generated from https://nuclo.dev/en/docs. Nuclo is a lightweight, zero-dependency, type-safe DOM library for JavaScript and TypeScript: build UI with global tag builders, keep state in plain mutable variables, and call `update()` to sync the real DOM. No virtual DOM, no compiler, no proxies, no signals.
 
 Index: https://nuclo.dev/llms.txt · Source: https://github.com/dan2dev/nuclo · npm: https://www.npmjs.com/package/nuclo
 
@@ -215,7 +215,7 @@ A builder takes any number of arguments and applies them from left to right:
 - `div(isAdmin && span('Admin'))` renders the text "false". Write `div(when(() => isAdmin, span('Admin')))`.
 - Arrays are not children. Spread them: `ul(...names.map((n) => li(n)))`. For lists that change, use `list()`.
 - A local variable with a tag name hides the builder. Inside `function Row(label: string)`, `label(...)` is not callable. Rename locals such as `label`, `title`, `data`, `p`, `a` and `i`.
-- Browsers expose every element that has an `id` as a global variable. If the page contains `<main id="main">` before Nuclo loads, Nuclo leaves that global in place, so `main(...)` throws a `TypeError`. Use other ids.
+- Browsers expose every element that has an `id` as a global variable. The builders take precedence: with `<main id="main">` on the page, `main(...)` is still the builder. Reach that element with `document.getElementById('main')`.
 
 #### Custom modifiers
 
@@ -379,7 +379,7 @@ const search = input({
 ```
 
 - TypeScript infers the event type from the key and the element. `e.currentTarget` and `this` are the element.
-- Nuclo sets the native property, so `onClick` becomes `el.onclick`. There is one handler per event: a later `onClick` replaces an earlier one.
+- Nuclo sets the native property, so `onClick` becomes `el.onclick`. There is one handler per event: a later `onClick` replaces an earlier one. In most rows of a `list()` with two or more items, the handler is not on `el.onclick`: one capture listener per event type on the list's parent finds it, and it runs from a listener on its own element when the event gets there. See [Event handlers in rows](https://nuclo.dev/en/docs#api-list).
 - `onDoubleClick` and `onDblClick` both mean `dblclick`. Lowercase keys such as `onclick` are type errors.
 - A name that is not a known event listens to its lowercase form: `onMyEvent` listens to `"myevent"`.
 - Errors thrown by the handler are not caught.
@@ -729,6 +729,17 @@ Any iterable works: arrays, `Set`, generators and `map.values()`. Returning the 
 
 Rows appear where `list()` sits among its siblings, between two comment markers. Other children of the parent are not touched. `list()` also works inside SVG builders.
 
+#### Event handlers in rows
+
+Once a `list()` has two or more items, it builds its rows from a template when it can, and most of those rows do not keep their `on*` handlers on their elements, so a thousand rows do not cost thousands of handlers. One capture listener per event type, on the list's parent element, finds the handlers that an event will reach. Each handler then runs from a listener that the event meets on the handler's own element. `this`, `e.currentTarget`, `e.eventPhase`, `stopPropagation()`, `return false`, thrown errors and the order against listeners on other elements work as they do for the element's own handler. What differs:
+
+- On its own element, the handler runs after the listeners your code added to that element, so `stopImmediatePropagation()` in one of them stops it too.
+- `el.onclick` reads `null`, and setting it to `null` does not remove the handler. A function set there runs instead of the handler until `el.onclick` is `null` again. To turn a handler off, have it check a flag in your state: `update()` does not change the handlers of a row it keeps.
+- A handler's element is found by its place in the row: at each level below the row, down to the element, the tag and the position among the siblings with that tag. Moving, adding or removing an element by hand can change these places, for its later siblings with the same tag and for everything inside an element whose place changes. Each element gets the handler of the place it then holds, in its own row or in another one. For example, in rows `tr(td(a(...)), td(a(...)))`, a `td` inserted by hand in front of the cells gives the first link the second link's handler, and the second link none. An element moved out of the rows gets none, and a row that is no longer a direct child of the element holding the list's comment markers runs none of its own. A list whose nodes your code wrapped in an element inside the list's parent keeps its handlers. A list moved out of that parent runs none of the handlers its rows keep off their elements until it is put back, rows added later included, while `update()` keeps updating it if it stays in the document.
+- A template row's attributes can come out of `outerHTML` in another order than those of the same row built on its own.
+
+Until the list first has two items, rows are built the normal way, with the handlers on their elements. So a `list()` that only ever has one item, such as a parent page's `outlet()`, never shares listeners. `router.outlet()` has one row per open layer, so the page of a layer opened with `push()` can share them. From then on, so can a later page with the same structure as that page, even a base page that `go()` or a link shows as the outlet's only row, until the outlet builds a page of another structure. A row of another structure, or an item you skip with `null`, turns the template off: from there on, rows are built the normal way, with the handlers on their elements, until `forceUpdate()` rebuilds the list. A row keeps all its handlers on its elements if it has a `when()`, an `on()` modifier, a handler for an event its element has no property for (such as `onMyEvent`), or a touch, wheel or `webkit`-prefixed handler. So do rows that `hydrate()` claims, rows that `forceUpdate()` rebuilds, and the rows of a list built straight into a `DocumentFragment` other than a shadow root.
+
 ### region() & into()
 
 Source: https://nuclo.dev/en/docs#api-region
@@ -1040,19 +1051,22 @@ lang = 'pt'
 forceUpdate() // same <h1> element, now "Olá"
 ```
 
-With no arguments, `forceUpdate()` rebuilds every root rendered with `render(App)` or `hydrate(App)`. Roots rendered with `render(App())` are skipped. If a component throws, the error is logged and that root keeps its old DOM. An error thrown later, while the new build is applied, is logged too, but the parts already patched stay patched.
+With no arguments, `forceUpdate()` rebuilds every element root rendered with `render(App)` or `hydrate(App)` that is in the document. A root that is not in the document when it runs is skipped, and later calls with no arguments skip it too, even after you attach it. Roots rendered with `render(App())` are skipped. If a component throws, the error is logged and that root keeps its old DOM. An error thrown later, while the new build is applied, is logged too, but the parts already patched stay patched.
 
 #### What stays and what changes
 
-- Children are matched in order, by tag. A matching element is reused, so focus and typed input values stay, and its `onMount` hooks do not run again. Once one child's tag differs, that child and every later sibling are built fresh.
+- Children are matched in order: each new child is compared with the first old child not yet reused, which can be an element, a text or a block such as `when()` or `list()`. An element matches an element with the same tag, a text matches any text, and a block matches a block of the same kind. Elements and blocks skip whitespace-only text. A matching element is reused, so focus stays, a typed input value stays unless the build sets `value`, and its `onMount` hooks do not run again. A child that does not match is built fresh, and the same old child is tried against the next one. So inserting a child keeps the elements after it, unless it is an element with the same tag as the next one. Removing a child, even a text such as `error ? 'Invalid: ' : null`, or replacing it with one that does not match, rebuilds the elements after it. Where tags repeat, as in a row of inputs, elements shift instead: an element can be reused for a different child, with the focus, typed value and hooks it had. To add or remove a child without touching the ones after it, wrap it in `when()`.
 - Text, attributes, classes, styles, listeners, `when()` branches and `list()` rows follow the new build.
+- Values already in place are not written again for `src` (except on `<img>`), `srcdoc`, an `<object>`'s `data`, SVG attributes and attributes with no property of that name, such as `data-*` and `aria-*`. So a reused `<iframe>` or `<video>` whose `src` did not change does not reload. One that is rebuilt, as described above, loads again. Other properties, such as `title` or `value`, are written again. An `<img>`'s `src` is set again too, which fires its `load` event again.
 - New elements are created, and their `onMount` hooks run. Elements the new build no longer makes are removed, and their `onDestroy` hooks run.
 - `list()` rows are matched by position too, not by item, so a reused row element can end up showing a different item.
 - Attributes the new build no longer sets are not removed.
 
 > **Watch out:** state declared inside a component function is reset, because the function runs again. Keep state that must survive outside the component.
 
-**Explicit form.** `forceUpdate(App(), parent)` rebuilds one tree in `parent` and returns its root. It does not register the root for later calls. Like `hydrate()`, it expects the root to be the first node in `parent`. If the first node has a different tag, it is replaced.
+**Explicit form.** `forceUpdate(App(), parent)` rebuilds one tree in `parent` and returns its root. It starts at the root that `render()` or `hydrate()` left in `parent`. Nodes around it, such as a `<script>`, are left alone, and a root whose tag changed is replaced in place. With several roots in one parent, it can only tell them apart by tag: it starts at the first root with the new root's tag, or at the first root if none has that tag, so it can rebuild or replace the wrong root. Rebuild such roots with a bare `forceUpdate()`, or give each one its own parent. The explicit form never registers a root or moves a registration. A root from `render(App)` or `hydrate(App)` that keeps its tag stays registered, so a bare `forceUpdate()` rebuilds it from `App` again, even if you passed a different tree here. A root whose tag changed is replaced by one that is not registered, so a bare `forceUpdate()` stops rebuilding that tree.
+
+A tree that is not a tag builder's own result, such as a `when()`, `list()`, `region()` or `into()` root or a `NodeModFn` you wrote (even one that calls `div()`), and a parent with no root from `render()` or `hydrate()`, such as server HTML that is not hydrated yet, are walked from the parent's first child that is not whitespace. As with `hydrate()`, the tree must come first there. If another node comes first, even a `<script>`, the new tree is built at that node, replacing it if the root is an element, and the old tree stays, so the app appears twice. If that node is another root of the same kind, such as a second `when()` root in the same parent, the new tree takes it over and that root is lost, so give each such root its own parent. For an `into()` root, any other node is left alone, but the new content stays in the region only until the next `update()`, which removes it. A bare `forceUpdate()` skips a `when()`, `list()`, `region()` or `into()` root from `render(App)` or `hydrate(App)`: they register only element roots.
 
 On the server, `forceUpdate()` does nothing.
 
@@ -1080,7 +1094,7 @@ render(App, document.getElementById('app')!)
 - It appends. It does not clear `parent`, so calling it twice adds two copies.
 - Every `onMount` in the tree has run when `render()` returns.
 - Render into an element that is in the document. See [`update()`](https://nuclo.dev/en/docs#api-update).
-- The root must be an element, such as `div(...)`, not `when()` or `list()`.
+- Prefer an element root, such as `div(...)`. A `when()`, `list()`, `region()` or `into()` root renders and updates too, but `render()` then returns a comment instead of an element, and a bare `forceUpdate()` never rebuilds it.
 - `index` is internal. It does not choose where the element is inserted. Leave it out.
 
 A component passed as `render(App)` must take no parameters. A required parameter is a type error. An optional one type-checks, but `render()` throws at runtime. Wrap a component that takes props:
@@ -1111,6 +1125,7 @@ hydrate(App, document.getElementById('root')!)
 ```
 
 - Use the same component, and the same data, as the server.
+- Values that the server HTML already holds are not written again for `src` (except on `<img>`), `srcdoc`, an `<object>`'s `data`, SVG attributes and attributes with no property of that name, such as `data-*` and `aria-*`. So an `<iframe>` or `<video>` from the server does not reload, and a handler that `hydrate()` adds to it, such as an `<iframe>`'s `onLoad` or a `<video>`'s `onLoadedData`, runs only for events that fire after `hydrate()`. Other properties, such as `title`, `value` or `checked`, are written again. So if the build sets `value`, text typed into a server-rendered input before `hydrate()` runs is replaced, even when the value is the one the server rendered, and a `checked` in the build resets a box ticked before then.
 - Hydrate into a dedicated container. The app's root must be its first node, although whitespace is fine. If another node comes first, Nuclo replaces that node and leaves the server copy behind.
 - As with `render()`, pass `App`, not `App()`, so `forceUpdate()` can rebuild the root later. `App` must take no parameters. With an optional one, `hydrate()` silently attaches nothing. Wrap a component that takes props: `hydrate(() => Page(props), root)`.
 - If there is no server HTML, use `render()`.
@@ -1192,7 +1207,7 @@ Keep `id="nuclo-styles"` on the style tag. The client reuses that element and ad
 
 #### `renderToString()`
 
-Takes a builder (`App()`), a component (`App`) or a DOM node. `null` and `undefined` return `""`. The root must be an element. A component passed as `renderToString(Page)` must take no parameters, so pass `Page(user)` for one that takes data.
+Takes a builder (`App()`), a component (`App`) or a DOM node. `null` and `undefined` return `""`. The root must be an element: a `when()`, `list()`, `region()` or `into()` root returns only a comment, without its content, and logs nothing. A component passed as `renderToString(Page)` must take no parameters, so pass `Page(user)` for one that takes data.
 
 ```ts
 // example.ts
@@ -1296,6 +1311,21 @@ div(card, { class: 'featured' })     // replaces: only "featured" is left
 ```
 
 `String(card)` and `card.className` both return the class names.
+
+#### Apps that do not use styles
+
+If your app calls none of `createCss`, `css`, `cx`, `variants`, `keyframes` or `globalStyle`, define `__NUCLO_STYLE__` as `false` in your bundler. Nuclo then skips those globals, and the style engine drops out of the bundle: about 12 KB minified, or 4.5 KB gzipped.
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  define: { __NUCLO_STYLE__: false },
+})
+```
+
+With esbuild, pass `--define:__NUCLO_STYLE__=false`. Named imports such as `import { css } from 'nuclo'` still work. A global `css()` call throws a `ReferenceError`, although the global types still declare it.
 
 ### Style Objects
 
@@ -1548,7 +1578,7 @@ function resetStyles(): void    // from 'nuclo'
 - Call it after `renderToString()`. Rules created during the render are included.
 - It covers the whole process, not one page or request, and it only grows. That is safe, because class names are content hashes.
 - Put it in `<style id="nuclo-styles">`. The client reuses that element and skips the rules already in it. With another id, or none, the client adds a second stylesheet with every rule again.
-- The text is not escaped, so never put untrusted input into style values.
+- A `</style` inside a rule gets a backslash before the slash, which CSS reads as the same text, so the output cannot close the `<style>` element early. Nothing else is escaped, so never put untrusted input into style values.
 
 `resetStyles()` is a test helper. It removes every rule and the `#nuclo-styles` element. Styles you created earlier keep their class names but lose their CSS. Do not call it in an app or on a server.
 
