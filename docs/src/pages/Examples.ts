@@ -24,25 +24,23 @@ function ArrowIcon() {
 function Card(ex: Example, index: number) {
   return a(
     es.card,
-    { href: exampleHref(ex.id), style: { animationDelay: `${Math.min(index, 8) * 40}ms` }, onClick: onOpenExample(ex.id) },
-    span(es.cardNum, String(index + 1).padStart(2, "0")),
-    h3(es.cardTitle, ex.title),
-    p(es.cardDesc, ...withCode(ex.desc)),
-    div(
-      es.cardFoot,
-      span(ex.group, ex.install ? span(es.cardPkg, { title: examplesText().LABELS.needsPackage(ex.install) }, `+ ${ex.install}`) : null),
+    { href: exampleHref(ex.id), onClick: onOpenExample(ex.id) },
+    div(es.cardHead,
+      span(es.cardNum, String(index + 1).padStart(2, "0")),
+      h3(es.cardTitle, ex.title),
       span(es.cardArrow, { "data-arrow": "" }, ArrowIcon()),
     ),
+    p(es.cardDesc, ...withCode(ex.desc)),
+    ex.install ? span(es.cardPkg, { title: examplesText().LABELS.needsPackage(ex.install) }, `+ ${ex.install}`) : null,
   );
 }
 
 function Group(group: ExampleGroup, offset: number) {
   return section(
-    es.group,
+    es.group, { id: group.key },
     div(
-      s.container,
-      div(es.groupHead, h2(es.groupTitle, group.title), span(es.groupCount, `${group.examples.length}`)),
-      p(es.groupSub, group.sub),
+      s.container, es.directory,
+      div(es.groupHead, h2(es.groupTitle, group.title), p(es.groupSub, group.sub)),
       div(es.grid, ...group.examples.map((ex, i) => Card(ex, offset + i))),
     ),
   );
@@ -54,7 +52,8 @@ export function ExamplesPage(_ctx: RouteContext, { outlet, data }: PageProps<Loc
   applyLocale(data);
   const L = examplesText().LABELS;
   let offset = 0;
-  const groups = exampleGroups().map((g) => {
+  const categories = exampleGroups();
+  const groups = categories.map((g) => {
     const node = Group(g, offset);
     offset += g.examples.length;
     return node;
@@ -66,9 +65,13 @@ export function ExamplesPage(_ctx: RouteContext, { outlet, data }: PageProps<Loc
       es.header,
       div(
         s.container,
-        div(s.sectionLabel, L.examples),
         h1(s.sectionTitle, L.title),
         p(s.sectionSub, L.sub),
+        nav(es.categories, { "aria-label": L.examples },
+          ...categories.map(({ key, title, examples }) =>
+            a(es.jump, { href: `#${key}` }, title, span(String(examples.length))),
+          ),
+        ),
       ),
     ),
     when(showPageBeneath, ...groups),

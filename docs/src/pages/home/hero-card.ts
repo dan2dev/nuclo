@@ -142,7 +142,7 @@ export function HeroCard() {
     scope(HERO),
     {
       "data-hero-demo": "",
-      "data-theme": "dark", // the card stays dark on the orange, like the install bar
+      "data-theme": "dark", // Several examples use light ink on a dark canvas, in both site themes.
       class: () => cx(hs.heroDemoArea, cs.card, dir > 0 ? cs.fromRight : cs.fromLeft).className,
       onMount: (el: HTMLElement) => {
         const io = new IntersectionObserver(([e]) => el.toggleAttribute("data-offscreen", !e.isIntersecting));

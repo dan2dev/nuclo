@@ -8,6 +8,7 @@ import { copyText } from "../../components/clipboard.ts";
 import { withCode } from "../../components/inline-code.ts";
 import { GitHubSvg, CheckIcon, MinusIcon, CopyIcon } from "../../components/icons.ts";
 import { href, router } from "../../router.ts";
+import { Mark } from "./mark.ts";
 import { HeroCard } from "./hero-card.ts";
 
 function DemoDot(color: string) {
@@ -23,7 +24,7 @@ function splitStepLabel(raw: string): { badge: string; kicker: string } {
   return m ? { badge: m[1], kicker: m[2] } : { badge: raw, kicker: "" };
 }
 
-/** Install command bar with shimmer sheen and a copy-to-clipboard button. */
+/** Keep the shell prompt out of the copied command. */
 function InstallCommand(variant?: ReturnType<typeof css>) {
   const { INSTALL_CMD, LABELS: L } = home();
   let copied = false;
@@ -38,7 +39,7 @@ function InstallCommand(variant?: ReturnType<typeof css>) {
   }
 
   return div(
-    s.installCmd,
+    s.installCmd, { dir: "ltr" },
     ...(variant ? [variant] : []),
     span(css("pages-home-components-components-inline-2", { color: colors.textMuted, fontFamily: "ui-monospace, monospace" }), "$"),
     span(INSTALL_CMD),
@@ -46,7 +47,7 @@ function InstallCommand(variant?: ReturnType<typeof css>) {
       hs.heroCopyBtn,
       { title: t.common.copyToClipboard, "aria-label": L.copyInstall },
       { class: () => cx(hs.heroCopyBtn, copied ? css("pages-home-components-components-inline-3", { color: colors.primary }) : null).className },
-      when(() => copied, CheckIcon({ size: 14 })).else(CopyIcon({ size: 14 })),
+      when(() => copied, CheckIcon({ size: 16 })).else(CopyIcon({ size: 16 })),
       { onClick: handleCopy },
     ),
   );
@@ -55,77 +56,67 @@ function InstallCommand(variant?: ReturnType<typeof css>) {
 // A title line with a *marked* word: the word gets the highlight
 function TitleLine(line: string) {
   const parts = line.split(/\*([^*]+)\*/);
-  return div(...parts.map((part, i) => (i % 2 ? span(hs.heroEm, part) : part)));
+  return div(...parts.map((part, i) => (i % 2 ? span(hs.heroEm, { dir: "ltr" }, part) : part)));
 }
 
+function LineIcon(d: string, size = 18) {
+  return svgSvg(
+    { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": size > 24 ? 1.45 : 1.85, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
+    pathSvg({ d }),
+  );
+}
+
+const Arrow = () => LineIcon("M4 12h16m-6-6 6 6-6 6");
+const statsIcons = [
+  "M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5",
+  "M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16",
+  "M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+];
+
 export function HomeHeroSection() {
-  const { HERO_BADGE, HERO_TITLE_LINES, HERO_DESC, HERO_STATS, LABELS: L } = home();
+  const { HERO_TITLE_LINES, HERO_DESC, HERO_STATS, LABELS: L } = home();
   return section(
     hs.heroSection,
-    div(
-      hs.heroShell,
-      div(
-        hs.heroFrame,
-        div(
-          hs.heroInner,
-          // Left: copy
-          div(
-            // Badge
-            div(
-              hs.heroBadge,
-              { className: "he he-1" },
-              css("pages-home-components-components-inline-9", { marginBottom: "14px", medium: { marginBottom: "22px" } }),
-              span(fx.badgeDot, hs.heroBadgeDot),
-              HERO_BADGE,
-            ),
-            // Title
-            h1(
-              hs.heroTitle,
-              { className: "he he-2" },
-              ...HERO_TITLE_LINES.map(TitleLine),
-            ),
-            // Description
-            p(hs.heroDesc, { className: "he he-3" }, HERO_DESC),
-            // Install command
-            div(hs.heroInstall, { className: "he he-4" }, InstallCommand(hs.heroInstallCmd)),
-            // Action buttons
-            div(
-              hs.heroActions,
-              { className: "he he-5" },
-              a(
-                hs.heroBtn, hs.heroPrimaryBtn,
-                { href: href("/docs") },
-                L.getStarted,
-              ),
-              a(
-                hs.heroBtn, hs.heroSecondaryBtn,
-                { href: href("/examples") },
-                L.viewExamples,
-              ),
-            ),
-            // Stats
-            div(
-              hs.statsRow,
-              { className: "he he-6" },
-              ...HERO_STATS.map(({ num, sup, label }) =>
-                div(
-                  div(
-                    hs.statNum,
-                    num,
-                    sup ? span(css("pages-home-components-components-inline-10", { fontSize: "1rem", color: "rgba(255,255,255,0.72)", marginLeft: "2px" }), sup) : null,
-                  ),
-                  div(hs.statLabel, label),
-                )
-              ),
-            ),
+    div(s.container,
+      div(hs.heroInner,
+        div(hs.heroCopy,
+          h1(hs.heroTitle, { className: "he he-2" }, ...HERO_TITLE_LINES.map(TitleLine)),
+          p(hs.heroDesc, { className: "he he-3" }, HERO_DESC),
+          div(hs.heroActions, { className: "he he-4" },
+            a(hs.heroBtn, hs.heroPrimaryBtn, { href: href("/docs") }, L.getStarted, Arrow()),
+            a(hs.heroBtn, hs.heroSecondaryBtn, { href: href("/examples") },
+              LineIcon("M8 7l-5 5 5 5 M16 7l5 5-5 5 M14 4l-4 16"), L.viewExamples),
           ),
-          // Right: the examples card
-          div(
-            hs.heroVisual,
-            { className: "he he-7" },
-            HeroCard(),
-          ),
+          div(hs.heroInstall, { className: "he he-5" }, InstallCommand(hs.heroInstallCmd)),
         ),
+        div(hs.heroVisual, { className: "he he-7" }, Mark()),
+      ),
+      div(hs.statsRow, { className: "he he-6" },
+        ...HERO_STATS.map(({ num, sup, label }, index) =>
+          div(hs.stat,
+            LineIcon(statsIcons[index], 32),
+            div(hs.statCopy,
+              strong(hs.statNum, { dir: "ltr" }, num, sup ? " " + sup : ""),
+              span(hs.statLabel, label),
+            ),
+          )
+        ),
+      ),
+    ),
+  );
+}
+
+export function PlaygroundSection() {
+  const { LABELS: L } = home();
+  return section(hs.playground,
+    div(s.container,
+      div(hs.playgroundInner,
+        div(
+          h2(s.sectionTitle, L.examplesTitle),
+          p(s.sectionSub, L.examplesSub),
+          a(hs.moreExamples, { href: href("/examples") }, L.viewExamples, Arrow()),
+        ),
+        HeroCard(),
       ),
     ),
   );
@@ -142,7 +133,7 @@ export function PipelineSection() {
       div(hs.pipeStep, span(hs.pipeNum, badge), span(kicker)),
       h3(hs.pipeTitle, step.title),
       p(hs.pipeDesc, step.desc),
-      div(hs.pipeCode, { innerHTML: step.code }),
+      div(hs.pipeCode, codeTokenStyle, { dir: "ltr", innerHTML: step.code }),
     );
   }
 
@@ -154,10 +145,9 @@ export function PipelineSection() {
   }
 
   return section(
-    hs.pipelineSection,
+    hs.pipelineSection, { "aria-label": L.howItWorks },
     div(
       s.container,
-      div(s.sectionLabel, { className: "rv" }, L.howItWorks),
       h2(s.sectionTitle, { className: "rv" }, L.pipelineTitle),
       p(s.sectionSub, { className: "rv" }, L.pipelineSub),
       ol(hs.pipe, ...PIPELINE_STEPS.map(PipeNode)),
@@ -168,29 +158,19 @@ export function PipelineSection() {
 export function PhilosophySection() {
   const { PHILOSOPHY_QUOTE, PHILOSOPHY_POINTS, LABELS: L } = home();
   return section(
-    hs.philosophySection,
+    hs.philosophySection, { "aria-label": L.philosophy },
     div(
       s.container,
       div(
         hs.philosophyInner,
-        // Left: quote + label
-        div(
-          { className: "rv" },
-          div(
-            s.sectionLabel,
-            css("pages-home-components-components-inline-11", { marginBottom: "16px" }),
-            L.philosophy,
-          ),
-          blockquote(hs.philosophyQuote, ...withCode(PHILOSOPHY_QUOTE)),
-        ),
+        blockquote(hs.philosophyQuote, ...withCode(PHILOSOPHY_QUOTE)),
         // Right: 3 points
         ol(
           hs.philosophyPoints,
-          ...PHILOSOPHY_POINTS.map(({ num, title, desc }, i) =>
+          ...PHILOSOPHY_POINTS.map(({ title, desc }) =>
             li(
               hs.philosophyPoint,
-              { className: `rv rv-d${i + 1}` },
-              span(hs.philosophyPointNum, { "aria-hidden": "true" }, num),
+              LineIcon("M5 12l4 4L19 6", 20),
               div(
                 h3(hs.philosophyPointTitle, title),
                 p(hs.philosophyPointDesc, ...withCode(desc)),
@@ -206,24 +186,19 @@ export function PhilosophySection() {
 export function FeaturesSection() {
   const { FEATURES, LABELS: L } = home();
   return section(
-    hs.featuresSection,
+    hs.featuresSection, { "aria-label": L.features },
     div(
       s.container,
-      div(s.sectionLabel, { className: "rv" }, L.features),
       h2(s.sectionTitle, { className: "rv" }, L.featuresTitle),
       p(s.sectionSub, { className: "rv" }, L.featuresSub),
       ul(
         hs.features,
-        ...FEATURES.map(({ num, title, desc }, i) => {
-          const { badge, kicker } = splitStepLabel(num);
-          return li(
-            hs.pipeNode,
-            { className: `rv rv-d${i + 1}` },
-            div(hs.pipeStep, span(hs.pipeNum, badge), span(kicker)),
+        ...FEATURES.map(({ title, desc }) =>
+          li(hs.feature,
             h3(hs.pipeTitle, title),
             p(hs.featureDesc, ...withCode(desc)),
-          );
-        }),
+          ),
+        ),
       ),
     ),
   );
@@ -290,15 +265,15 @@ export function BenchmarkSection() {
   }
 
   return section(
-    hs.benchSection,
+    hs.benchSection, { "aria-label": L.benchmarks },
     div(
-      s.container,
-      div(s.sectionLabel, { className: "rv" }, L.benchmarks),
-      h2(s.sectionTitle, { className: "rv" }, BENCHMARK_TITLE),
-      p(s.sectionSub, { className: "rv" }, BENCHMARK_SUB),
+      s.container, hs.benchLayout,
+      div(
+        h2(s.sectionTitle, BENCHMARK_TITLE),
+        p(s.sectionSub, BENCHMARK_SUB),
+      ),
       div(
         hs.benchPanel,
-        { className: "rv rv-d1" },
         div(
           hs.benchHead,
           span(hs.benchCaption, BENCHMARK_SOURCE_LABEL),
@@ -524,7 +499,7 @@ export function CTASection() {
       div(
         hs.ctaPanel, { className: "rv" },
         div(
-          h2(hs.ctaTitle, CTA_TITLE),
+          h2(s.sectionTitle, CTA_TITLE),
           p(hs.ctaSub, CTA_SUB),
         ),
         div(

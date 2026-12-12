@@ -1,11 +1,9 @@
 // home.ts: the home page's text. The constants are read when a section is built (never at
 // module level), so a locale switch rebuilds them. pt/home.ts and es/home.ts mirror it.
-import { NUCLO_VERSION, NUCLO_GZIP_KB } from "../../generated/nuclo-stats.ts";
+import { NUCLO_GZIP_KB } from "../../generated/nuclo-stats.ts";
 
-export const HERO_BADGE = `Nuclo v${NUCLO_VERSION} · 依存関係ゼロ`;
-
-// A *word* is marked: the hero draws a highlight behind it.
-export const HERO_TITLE_LINES = ["*明示的*な UI を", "nuclo で", "作ろう。"];
+// Asterisks mark the API name in the heading.
+export const HERO_TITLE_LINES = ["状態を変更。", "*update()* を呼ぶ。", "これで完了。"];
 
 export const HERO_DESC =
   "小さくて型安全な DOM フレームワーク。state はふつうの変数やオブジェクトのまま、自由に書き換えられます。画面に反映するタイミングは、あなたが決めます。プロキシも、シグナルも、仮想 DOM もありません。";

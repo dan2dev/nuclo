@@ -1,8 +1,4 @@
 import { css, colors } from "../../styles.ts";
-import { animations } from "../../styles/animations.ts";
-
-// Deep enough that white hero text passes AA.
-export const HERO_BG = "#d43c0c";
 
 export const hs = {
   paneHidden: css("pages-home-styles-paneHidden", { display: "none" }),
@@ -10,12 +6,12 @@ export const hs = {
   demoTabBtnActive: css("pages-home-styles-demoTabBtnActive", { color: colors.primary, borderBottom: `2px solid ${colors.primary}` }),
   // One panel, three steps split by 1px dividers; a chevron on each divider shows the direction.
   pipe: css("pages-home-styles-pipe", { display: "grid", gridTemplateColumns: "1fr", marginTop: "46px", padding: "0", listStyle: "none", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "16px", "& > li + li": { raw: { "border-top": "1px solid var(--c-border)" } }, "@media (min-width: 901px)": { gridTemplateColumns: "repeat(3, minmax(0, 1fr))", "& > li + li": { raw: { "border-top": "none", "border-left": "1px solid var(--c-border)" } } } }),
-  // Step cells; the features panel reuses pipeNode/pipeStep/pipeNum/pipeTitle.
+  // The three steps of a DOM update.
   pipeNode: css("pages-home-styles-pipeNode", { position: "relative", display: "flex", flexDirection: "column", minWidth: "0", padding: "28px 24px", medium: { padding: "32px 28px" } }),
   pipeArrow: css("pages-home-styles-pipeArrow", { position: "absolute", top: "-13px", left: "24px", display: "flex", alignItems: "center", justifyContent: "center", width: "24px", height: "24px", borderRadius: "50%", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, color: colors.textMuted, "& svg": { raw: { transform: "rotate(90deg)" } }, medium: { left: "28px" }, "@media (min-width: 901px)": { top: "34px", left: "-13px", "& svg": { raw: { transform: "none" } } } }),
   pipeStep: css("pages-home-styles-pipeStep", { display: "flex", alignItems: "baseline", gap: "10px", marginBottom: "14px", fontSize: "0.8125rem", fontWeight: "500", color: colors.textMuted }),
   pipeNum: css("pages-home-styles-pipeNum", { fontFamily: "ui-monospace, monospace", color: colors.primaryInk }),
-  pipeTitle: css("pages-home-styles-pipeTitle", { fontSize: "1.125rem", fontWeight: "600", marginBottom: "8px" }),
+  pipeTitle: css("pages-home-styles-pipeTitle", { fontFamily: "var(--display)", fontSize: "1.25rem", letterSpacing: "-.02em", fontWeight: "750", marginBottom: "8px" }),
   pipeDesc: css("pages-home-styles-pipeDesc", { fontSize: "0.9375rem", color: colors.textDim, lineHeight: "1.65", marginBottom: "20px" }),
   pipeCode: css("pages-home-styles-pipeCode", { marginTop: "auto", fontFamily: "ui-monospace, monospace", fontSize: "0.8rem", lineHeight: "1.6", backgroundColor: colors.bgCode, border: `1px solid ${colors.border}`, borderRadius: "10px", padding: "12px 14px", overflowX: "auto", whiteSpace: "pre" }),
   cmpGrid: css("pages-home-styles-cmpGrid", { display: "grid", gridTemplateColumns: "1fr", gap: "16px", marginTop: "46px", "@media (min-width: 901px)": { gridTemplateColumns: "1fr 1fr 1fr", gap: "18px" } }),
@@ -27,61 +23,97 @@ export const hs = {
   cmpLi: css("pages-home-styles-cmpLi", { display: "flex", gap: "10px", alignItems: "flex-start", fontSize: "0.875rem", color: colors.textDim, lineHeight: "1.6", padding: "7px 0", "& svg": { flexShrink: 0, marginTop: "4px" } }),
   cmpLiGood: css("pages-home-styles-cmpLiGood", { color: colors.text, "& svg": { color: colors.primary } }),
   cmpLiDim: css("pages-home-styles-cmpLiDim", { "& svg": { color: colors.textMuted } }),
-  // Cancels <main>'s 20px top gap so the card sits one --gutter below the header.
-  // The card is the frame plus its own side padding: it sticks out past the content's edges by exactly as much as it
-  // pads its content, so the copy starts on the logo's edge. That padding is 64px where the page has room, less where
-  // it has not: the card keeps --hero-edge clear of the viewport (on phones it runs edge to edge). The section is a
-  // size container, so the copy's width can be taken from the page's (100cqw).
-  heroSection: css("pages-home-styles-heroSection", { marginTop: "-20px", padding: "var(--gutter) 0 0", raw: { "container-type": "inline-size", "--hero-edge": "8px" }, medium: { padding: "var(--gutter) 0 24px" }, large: { padding: "var(--gutter) 0 32px" }, "@media (max-width: 600px)": { raw: { "--hero-edge": "0px" } } }),
-
-  heroShell: css("pages-home-styles-heroShell", { width: "min(calc(min(var(--frame), 100%) - 2 * var(--gutter) + 128px), calc(100% - 2 * var(--hero-edge)))", margin: "0 auto" }),
-
-  // Faint 1px scanlines every 4px over the flat orange; two soft lights drift behind the card.
-  heroFrame: css("pages-home-styles-heroFrame", {
-    position: "relative", isolation: "isolate", overflow: "hidden", borderRadius: "24px", backgroundColor: HERO_BG, raw: { "background-image": "repeating-linear-gradient(to bottom, transparent 0 3px, rgba(87, 12, 0, 0.08) 3px 4px)" }, minHeight: "540px", padding: "28px 0", medium: { padding: "52px 0" }, large: { padding: "50px 0" }, "@media (max-width: 600px)": { borderRadius: "0" },
-    before: { content: '""', position: "absolute", zIndex: -1, top: "-35%", right: "-20%", width: "75%", aspectRatio: "1", borderRadius: "50%", raw: { "background-image": "radial-gradient(closest-side, rgba(255, 190, 120, 0.42), transparent)" }, animation: `${animations.drift} 16s ease-in-out infinite alternate`, "@media (prefers-reduced-motion: reduce)": { animation: "none" } },
-    after: { content: '""', position: "absolute", zIndex: -1, bottom: "-45%", left: "-25%", width: "80%", aspectRatio: "1", borderRadius: "50%", raw: { "background-image": "radial-gradient(closest-side, rgba(110, 8, 0, 0.4), transparent)" }, animation: `${animations.drift} 21s ease-in-out -7s infinite alternate-reverse`, "@media (prefers-reduced-motion: reduce)": { animation: "none" } },
+  heroSection: css("pages-home-hero", { marginTop: "-20px", overflow: "hidden" }),
+  heroInner: css("pages-home-hero-inner", {
+    display: "grid", alignItems: "center", position: "relative", isolation: "isolate",
+    gridTemplateColumns: "minmax(0, 1fr)", padding: "46px 0 20px", gap: "12px",
+    "@media (min-width: 800px)": {
+      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "0", padding: "clamp(50px, 5.2vw, 84px) 0",
+    },
   }),
-
-  // The copy is exactly the frame's content width, centred in the centred card: its edges are the logo's and the CTA's
-  heroInner: css("pages-home-styles-heroInner", { position: "relative", zIndex: 2, display: "grid", width: "calc(min(var(--frame), 100cqw) - 2 * var(--gutter))", margin: "0 auto", gridTemplateColumns: "minmax(0, 1fr)", gap: "36px", alignItems: "center", medium: { gap: "48px" }, large: { gridTemplateColumns: "minmax(0, 0.92fr) minmax(440px, 1.08fr)", gap: "64px" } }),
-
-  heroBadge: css("pages-home-styles-heroBadge", { display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.875rem", fontWeight: "600", color: "rgba(255,255,255,0.88)" }),
-
-  heroBadgeDot: css("pages-home-styles-heroBadgeDot", { backgroundColor: "#fff" }),
-
-  heroTitle: css("pages-home-styles-heroTitle", { fontSize: "2.65rem", fontWeight: "700", letterSpacing: "-0.03em", lineHeight: "1.02", marginBottom: "18px", color: colors.primaryText, medium: { fontSize: "3.55rem", marginBottom: "24px" }, large: { fontSize: "4.15rem" } }),
-
-  // The marked word: a dark highlight, drawn behind it from the left once the title has risen.
-  heroEm: css("pages-home-styles-heroEm", { position: "relative", isolation: "isolate", display: "inline-block", padding: "0 0.1em", margin: "0 -0.1em", before: { content: '""', position: "absolute", zIndex: -1, inset: "0.04em 0 -0.02em", borderRadius: "0.16em", backgroundColor: "#141414", transformOrigin: "left", animation: `${animations.draw} 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.75s backwards`, "@media (prefers-reduced-motion: reduce)": { animation: "none" } } }),
-
-  heroDesc: css("pages-home-styles-heroDesc", { fontSize: "1rem", color: colors.primaryText, lineHeight: "1.68", marginBottom: "20px", maxWidth: "520px", medium: { marginBottom: "28px" } }),
-
-  heroInstall: css("pages-home-styles-heroInstall", { marginBottom: "20px", medium: { marginBottom: "28px" } }),
-
-  heroCopyBtn: css("pages-home-styles-heroCopyBtn", { display: "inline-flex", alignItems: "center", justifyContent: "center", width: "30px", height: "30px", borderRadius: "6px", color: colors.textMuted, flexShrink: 0, hover: { color: colors.text, backgroundColor: colors.bgLight } }),
-
-  heroActions: css("pages-home-styles-heroActions", { display: "flex", gap: "12px", flexWrap: "wrap" }),
-
-  // Hero buttons/install bar sit on the orange, so their colours don't follow the theme.
-  heroBtn: css("pages-home-styles-heroBtn", { display: "inline-flex", alignItems: "center", justifyContent: "center", height: "44px", padding: "0 20px", borderRadius: "8px", fontSize: "0.9375rem", fontWeight: "600", whiteSpace: "nowrap" }),
-
-  heroPrimaryBtn: css("pages-home-styles-heroPrimaryBtn", { backgroundColor: "#fff", color: "#b52500", hover: { backgroundColor: "rgba(255,255,255,0.9)" } }),
-
-  heroSecondaryBtn: css("pages-home-styles-heroSecondaryBtn", { backgroundColor: "#141414", color: "#fff", hover: { backgroundColor: "#000" } }),
-
-  heroInstallCmd: css("pages-home-styles-heroInstallCmd", { boxShadow: "none", backgroundColor: "#141414", color: "#fff8f2", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "10px", "& > span:first-child": { color: "rgba(255,255,255,0.5)" }, "& > button": { color: "rgba(255,255,255,0.6)" }, "& > button:hover": { color: "#fff", backgroundColor: "rgba(255,255,255,0.08)" } }),
-
-  // Stats - fixed 3-column grid so items never drop to a new row; labels wrap within their own column instead.
-  statsRow: css("pages-home-styles-statsRow", { display: "none", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", columnGap: "20px", rowGap: "12px", padding: "28px 0 0", borderTop: "1px solid rgba(255,255,255,0.25)", marginTop: "32px", medium: { display: "grid" } }),
-
-  statNum: css("pages-home-styles-statNum", { fontSize: "1.75rem", fontWeight: "700", color: colors.primaryText, lineHeight: "1", marginBottom: "6px", fontVariantNumeric: "tabular-nums" }),
-
-  statLabel: css("pages-home-styles-statLabel", { fontSize: "0.8125rem", color: "rgba(255,255,255,0.82)", lineHeight: "1.4" }),
-
-  heroVisual: css("pages-home-styles-heroVisual", { position: "relative", display: "flex", alignItems: "center", justifyContent: "center", minWidth: "0" }),
-
-  heroDemoArea: css("pages-home-styles-heroDemoArea", { position: "relative", width: "100%", borderRadius: "18px", overflow: "hidden", zIndex: 1, border: "1px solid rgba(0,0,0,0.3)", backgroundColor: colors.bgCard, color: colors.text, boxShadow: "0 40px 80px -36px rgba(60, 10, 0, 0.7), 0 0 0 6px rgba(255, 255, 255, 0.06)" }),
+  heroCopy: css("pages-home-hero-copy", {
+    position: "relative", zIndex: 1,
+    "@media (max-width: 799px)": { textAlign: "center" },
+  }),
+  heroTitle: css("pages-home-title", {
+    fontFamily: "var(--display)", fontSize: "clamp(2.5rem, 12.6vw, 4.8rem)", fontWeight: "790",
+    letterSpacing: "-0.04em", lineHeight: "1.04", color: colors.text, raw: { "overflow-wrap": "anywhere" },
+    "@media (min-width: 800px)": { fontSize: "clamp(3.2rem, 6.55vw, 5.75rem)" },
+    "&:not(:lang(en))": { fontSize: "clamp(1.625rem, 9.3vw, 4.15rem)", lineHeight: "1.14" },
+    "@media (min-width: 800px) and (max-width: 1350px)": {
+      "&:not(:lang(en))": { fontSize: "4.65vw" },
+    },
+  }),
+  heroEm: css("pages-home-emphasis", { color: "var(--display-accent)", "&:lang(en)": { marginRight: "-.08em" } }),
+  heroDesc: css("pages-home-description", {
+    fontSize: "clamp(1rem, 1.32vw, 1.16rem)", color: colors.textDim, lineHeight: "1.65", maxWidth: "495px",
+    margin: "24px 0 30px", raw: { "text-wrap": "pretty" },
+    "@media (max-width: 799px)": { margin: "18px auto 24px", raw: { "text-wrap": "balance" } },
+  }),
+  heroActions: css("pages-home-actions", {
+    display: "flex", gap: "12px", flexWrap: "wrap",
+    "@media (max-width: 799px)": { justifyContent: "center", gap: "10px" },
+  }),
+  heroBtn: css("pages-home-action", {
+    display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "10px",
+    minHeight: "48px", padding: "0 22px", borderRadius: "10px", fontSize: "0.95rem", fontWeight: "650",
+    transition: "background-color .18s, border-color .18s",
+    "@media (max-width: 420px)": { padding: "0 12px", gap: "6px", fontSize: ".875rem" },
+  }),
+  heroPrimaryBtn: css("pages-home-start", {
+    backgroundColor: "var(--action-fill)", color: "var(--action-ink)",
+    "& svg": { transition: "transform .2s" },
+    hover: { backgroundColor: "var(--action-hover)", "& svg": { transform: "translateX(3px)" } },
+  }),
+  heroSecondaryBtn: css("pages-home-examples", {
+    border: `1px solid ${colors.borderLight}`, color: colors.text, backgroundColor: colors.bgCard,
+    hover: { borderColor: colors.textMuted, backgroundColor: colors.bgLight },
+  }),
+  heroInstall: css("pages-home-install", { marginTop: "20px" }),
+  heroInstallCmd: css("pages-home-install-cmd", {
+    fontSize: ".875rem", padding: "0", gap: "10px", color: colors.text, backgroundColor: "transparent", boxShadow: "none",
+    "& > span:first-child": { color: colors.primaryInk },
+  }),
+  heroCopyBtn: css("pages-home-copy", {
+    display: "inline-flex", alignItems: "center", justifyContent: "center", width: "36px", height: "36px",
+    borderRadius: "6px", color: colors.textMuted, flexShrink: 0,
+    hover: { color: colors.text, backgroundColor: colors.bgLight },
+  }),
+  heroVisual: css("pages-home-visual", {
+    position: "relative", width: "min(100%, 460px)", margin: "0 auto", isolation: "isolate",
+    "@media (min-width: 800px)": { width: "108%", margin: "-4% -4%" },
+    before: {
+      content: '""', position: "absolute", inset: "-20% -30%", zIndex: -1, pointerEvents: "none",
+      raw: {
+        "background-image": "radial-gradient(circle, var(--grid-dot) 0.85px, transparent 1.15px), radial-gradient(ellipse, var(--plot-wash), transparent 59%)",
+        "background-size": "20px 20px, 100% 100%", "background-position": "center",
+        "mask-image": "radial-gradient(ellipse, black 32%, transparent 70%)",
+      },
+    },
+  }),
+  statsRow: css("pages-home-stats", {
+    display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", padding: "30px 0",
+    borderTop: `1px solid ${colors.borderLight}`, borderBottom: `1px solid ${colors.borderLight}`,
+    "& > div + div": { raw: { "border-inline-start": "1px solid var(--c-border-light)" } },
+    "@media (max-width: 600px)": { padding: "20px 0" },
+  }),
+  stat: css("pages-home-stat", {
+    display: "flex", gap: "20px", padding: "4px 10px", justifyContent: "center", alignItems: "center",
+    "& > svg": { color: colors.primaryInk, flexShrink: 0 },
+    "@media (max-width: 799px)": { gap: "10px", textAlign: "center", flexDirection: "column", justifyContent: "start", "& > svg": { width: "24px", height: "24px" } },
+  }),
+  statCopy: css("pages-home-stat-copy", { display: "flex", flexDirection: "column", gap: "4px", alignItems: "start", "@media (max-width: 799px)": { alignItems: "center" } }),
+  statNum: css("pages-home-stat-value", {
+    fontFamily: "var(--display)", fontSize: "clamp(1.05rem, 2.1vw, 1.75rem)", fontWeight: "750", letterSpacing: "-.03em", lineHeight: "1.1", fontVariantNumeric: "tabular-nums",
+  }),
+  statLabel: css("pages-home-stat-label", { fontSize: "clamp(.75rem, 1.06vw, .9375rem)", color: colors.textDim, lineHeight: "1.45", raw: { "overflow-wrap": "anywhere", "text-wrap": "balance" } }),
+  playground: css("pages-home-playground", { padding: "56px 0", medium: { padding: "88px 0" }, borderBottom: `1px solid ${colors.border}` }),
+  playgroundInner: css("pages-home-playground-inner", {
+    display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "28px", alignItems: "center",
+    "@media (min-width: 960px)": { gridTemplateColumns: "minmax(0, .78fr) minmax(0, 1.22fr)", gap: "8%" },
+  }),
+  moreExamples: css("pages-home-more", { display: "inline-flex", alignItems: "center", gap: "8px", minHeight: "44px", marginTop: "14px", color: colors.primaryInk, fontWeight: "600", hover: { color: colors.text } }),
+  heroDemoArea: css("pages-home-demo", { position: "relative", width: "100%", borderRadius: "16px", overflow: "hidden", border: `1px solid ${colors.borderLight}`, backgroundColor: colors.bgCard, color: colors.text }),
 
   // Demo card (macOS chrome overlay)
   demoChrome: css("pages-home-styles-demoChrome", { display: "flex", alignItems: "center", gap: "6px", padding: "13px 16px", backgroundColor: "var(--terminal-bar)", borderBottom: `1px solid ${colors.border}` }),
@@ -103,14 +135,12 @@ export const hs = {
 
   philosophyInner: css("pages-home-styles-philosophyInner", { display: "grid", gridTemplateColumns: "1fr", gap: "36px", alignItems: "start", large: { gridTemplateColumns: "minmax(0, 0.9fr) minmax(0, 1.1fr)", gap: "72px" } }),
 
-  philosophyQuote: css("pages-home-styles-philosophyQuote", { fontSize: "1.5rem", fontWeight: "700", lineHeight: "1.3", letterSpacing: "-0.01em", raw: { "text-wrap": "balance" }, "& code": { raw: { "font-family": "ui-monospace, monospace", "font-size": "0.9em", color: "var(--c-primary-ink)" } }, medium: { fontSize: "2rem" } }),
+  philosophyQuote: css("pages-home-styles-philosophyQuote", { fontFamily: "var(--display)", fontSize: "1.625rem", fontWeight: "700", lineHeight: "1.28", letterSpacing: "-0.03em", raw: { "text-wrap": "balance" }, "& code": { raw: { "font-family": "ui-monospace, monospace", "font-size": "0.9em", color: "var(--c-primary-ink)" } }, medium: { fontSize: "2.375rem" } }),
 
-  // Same bordered panel as Pipeline/Features; the <ol> carries the order, the visible number is decorative.
-  philosophyPoints: css("pages-home-styles-philosophyPoints", { listStyle: "none", margin: "0", padding: "0", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "16px", "& > li + li": { borderTop: `1px solid ${colors.border}` } }),
+  philosophyPoints: css("pages-home-philosophyPoints", { listStyle: "none", "& > li:first-child": { paddingTop: "0" }, "& > li:last-child": { paddingBottom: "0" }, "& > li + li": { borderTop: `1px solid ${colors.border}` } }),
 
-  philosophyPoint: css("pages-home-styles-philosophyPoint", { display: "grid", gridTemplateColumns: "28px minmax(0, 1fr)", gap: "14px", padding: "24px", medium: { padding: "28px" } }),
+  philosophyPoint: css("pages-home-philosophyPoint", { display: "flex", alignItems: "start", gap: "16px", padding: "22px 0", "& svg": { flexShrink: 0, color: colors.primaryInk, marginTop: "4px" } }),
 
-  philosophyPointNum: css("pages-home-styles-philosophyPointNum", { paddingTop: "3px", fontFamily: "ui-monospace, monospace", fontSize: "0.8125rem", color: colors.primaryInk }),
 
   philosophyPointTitle: css("pages-home-styles-philosophyPointTitle", { fontSize: "1.0625rem", fontWeight: "600", marginBottom: "6px" }),
 
@@ -120,11 +150,14 @@ export const hs = {
   // contain-intrinsic-size is only a placeholder until it has rendered once.
   pipelineSection: css("pages-home-styles-pipelineSection", { padding: "56px 0 64px", borderBottom: `1px solid ${colors.border}`, medium: { padding: "96px 0" }, raw: { "content-visibility": "auto", "contain-intrinsic-size": "auto 560px" } }),
 
-  // Features section: one panel, stacked then 2x2 from 601px, cells split by 1px dividers.
   featuresSection: css("pages-home-styles-featuresSection", { padding: "64px 0", borderBottom: `1px solid ${colors.border}`, medium: { padding: "96px 0" } }),
 
-  features: css("pages-home-styles-features", { display: "grid", gridTemplateColumns: "1fr", marginTop: "46px", listStyle: "none", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "16px", "& > li + li": { borderTop: `1px solid ${colors.border}` }, medium: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))", "& > li:nth-child(2)": { borderTop: "none" }, "& > li:nth-child(even)": { borderLeft: `1px solid ${colors.border}` } } }),
+  features: css("pages-home-features", {
+    display: "grid", gridTemplateColumns: "minmax(0, 1fr)", marginTop: "36px", gap: "26px 56px", listStyle: "none",
+    medium: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+  }),
 
+  feature: css("pages-home-feature", { paddingTop: "20px", borderTop: `1px solid ${colors.borderLight}` }),
   featureDesc: css("pages-home-styles-featureDesc", { fontSize: "0.9375rem", color: colors.textDim, lineHeight: "1.65", "& code": { raw: { "font-family": "ui-monospace, monospace", "font-size": "0.875em", padding: "1px 5px", "border-radius": "4px", "background-color": "var(--c-bg-secondary)", color: "var(--c-text)" } } }),
 
   featureKicker: css("pages-home-styles-featureKicker", { fontFamily: "ui-monospace, monospace", fontSize: "0.68rem", fontWeight: "800", letterSpacing: "0", textTransform: "uppercase", color: colors.textMuted, marginBottom: "6px" }),
@@ -137,7 +170,11 @@ export const hs = {
   // Benchmark section: one panel (caption row, ranked bars, footnote) split by 1px dividers.
   benchSection: css("pages-home-styles-benchSection", { padding: "64px 0", borderBottom: `1px solid ${colors.border}`, backgroundColor: colors.bgFooter, medium: { padding: "96px 0" } }),
 
-  benchPanel: css("pages-home-styles-benchPanel", { marginTop: "46px", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "16px" }),
+  benchLayout: css("pages-home-benchLayout", {
+    display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "36px",
+    large: { gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.7fr)", alignItems: "start", gap: "72px" },
+  }),
+  benchPanel: css("pages-home-benchmark", { backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "16px" }),
 
   benchHead: css("pages-home-styles-benchHead", { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "4px 16px", flexWrap: "wrap", padding: "16px 20px", borderBottom: `1px solid ${colors.border}`, fontSize: "0.8125rem", color: colors.textDim, medium: { padding: "18px 28px" } }),
 
@@ -164,7 +201,7 @@ export const hs = {
 
   benchFoot: css("pages-home-styles-benchFoot", { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px 24px", flexWrap: "wrap", padding: "16px 20px", borderTop: `1px solid ${colors.border}`, fontSize: "0.8125rem", color: colors.textDim, lineHeight: "1.6", medium: { padding: "18px 28px" } }),
 
-  benchSourceLink: css("pages-home-styles-benchSourceLink", { whiteSpace: "nowrap", color: colors.text, fontWeight: "500", borderBottom: `1px solid ${colors.borderLight}`, hover: { borderColor: colors.text } }),
+  benchSourceLink: css("pages-home-styles-benchSourceLink", { raw: { "overflow-wrap": "anywhere" }, color: colors.primaryInk, fontWeight: "500", borderBottom: `1px solid ${colors.borderLight}`, hover: { borderColor: colors.text } }),
 
   // Quick start section
   quickStartSection: css("pages-home-styles-quickStartSection", { padding: "64px 0", medium: { padding: "96px 0" } }),
@@ -185,25 +222,26 @@ export const hs = {
   teaserCodePane: css("pages-home-styles-teaserCodePane", { padding: "16px 20px", backgroundColor: colors.bgCode, fontFamily: "ui-monospace, monospace", fontSize: "0.78rem", lineHeight: "1.7", overflowX: "auto" }),
 
   // CTA section
-  // Closing CTA: one bordered panel; copy left, install + actions right from 901px.
   ctaSection: css("pages-home-styles-ctaSection", { padding: "64px 0 80px", medium: { padding: "96px 0 112px" } }),
 
-  ctaPanel: css("pages-home-styles-ctaPanel", { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "28px", padding: "28px 20px", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "16px", medium: { padding: "40px" }, "@media (min-width: 901px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(320px, auto)", alignItems: "center", gap: "48px", padding: "48px" } }),
+  ctaPanel: css("pages-home-ctaPanel", {
+    display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "28px",
+    "@media (min-width: 901px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(320px, auto)", alignItems: "center", gap: "48px" },
+  }),
 
-  ctaTitle: css("pages-home-styles-ctaTitle", { fontSize: "1.75rem", fontWeight: "700", lineHeight: "1.15", letterSpacing: "-0.02em", marginBottom: "10px", medium: { fontSize: "2.25rem" } }),
 
   ctaSub: css("pages-home-styles-ctaSub", { maxWidth: "480px", fontSize: "1rem", lineHeight: "1.65", color: colors.textDim }),
 
   ctaSide: css("pages-home-styles-ctaSide", { display: "flex", flexDirection: "column", gap: "12px" }),
 
   // Overrides the shared install bar (hero keeps its own look).
-  ctaInstallCmd: css("pages-home-styles-ctaInstallCmd", { display: "flex", width: "100%", boxSizing: "border-box", whiteSpace: "nowrap", fontSize: "0.8125rem", boxShadow: "none", border: `1px solid ${colors.border}`, borderRadius: "10px", backgroundColor: colors.bgCode, "& > button": { marginLeft: "auto" } }),
+  ctaInstallCmd: css("pages-home-styles-ctaInstallCmd", { display: "flex", width: "100%", boxSizing: "border-box", whiteSpace: "nowrap", fontSize: "clamp(.7rem, 3.1vw, .8125rem)", boxShadow: "none", border: `1px solid ${colors.border}`, borderRadius: "10px", backgroundColor: colors.bgCode, "& > button": { marginLeft: "auto" }, "@media (max-width: 380px)": { padding: "8px 4px 8px 10px", gap: "6px" } }),
 
   ctaActions: css("pages-home-styles-ctaActions", { display: "flex", flexWrap: "wrap", gap: "10px", "& > a": { flex: "1 1 auto" } }),
 
   ctaBtn: css("pages-home-styles-ctaBtn", { display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", height: "44px", padding: "0 18px", borderRadius: "8px", fontSize: "0.9375rem", fontWeight: "600", whiteSpace: "nowrap" }),
 
-  ctaBtnPrimary: css("pages-home-styles-ctaBtnPrimary", { backgroundColor: colors.primaryDark, color: "#fff", hover: { filter: "brightness(0.92)" } }),
+  ctaBtnPrimary: css("pages-home-ctaBtnPrimary", { backgroundColor: "var(--action-fill)", color: "var(--action-ink)", hover: { backgroundColor: "var(--action-hover)" } }),
 
   ctaBtnSecondary: css("pages-home-styles-ctaBtnSecondary", { border: `1px solid ${colors.borderLight}`, color: colors.text, hover: { backgroundColor: colors.bgSecondary } }),
 };

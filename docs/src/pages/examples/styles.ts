@@ -4,23 +4,56 @@ import { animations } from "../../styles/animations.ts";
 const mono = "ui-monospace, monospace";
 
 export const es = {
-  // Page header: label / title / sub come from the shared section styles (s.sectionLabel …).
-  header: css("pages-examples-styles-header", { animation: `${animations.riseIn} 0.58s cubic-bezier(0.22, 1, 0.36, 1) both`, padding: "40px 0 0", medium: { padding: "56px 0 0" } }),
-
-  // ── The grid: one section per group, cards link to /examples/:id ──
-  group: css("pages-examples-styles-group", { animation: `${animations.riseIn} 0.58s cubic-bezier(0.22, 1, 0.36, 1) both`, padding: "40px 0 0", "&:last-of-type": { paddingBottom: "72px" } }),
-  groupHead: css("pages-examples-styles-groupHead", { display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "18px" }),
-  groupTitle: css("pages-examples-styles-groupTitle", { fontSize: "1.25rem", fontWeight: "600", letterSpacing: "-0.01em" }),
-  groupCount: css("pages-examples-styles-groupCount", { fontFamily: mono, fontSize: "0.8125rem", color: colors.textMuted }),
-  groupSub: css("pages-examples-styles-groupSub", { fontSize: "0.9375rem", color: colors.textDim, marginBottom: "18px", marginTop: "-10px" }),
-  grid: css("pages-examples-styles-grid", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 270px), 1fr))", gap: "14px" }),
-  card: css("pages-examples-styles-card", { display: "flex", flexDirection: "column", gap: "10px", minHeight: "164px", padding: "20px 20px 16px", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "14px", color: colors.text, textDecoration: "none", animation: `${animations.riseIn} 0.5s cubic-bezier(0.22, 1, 0.36, 1) both`, transition: "border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease", hover: { borderColor: colors.borderPrimary, transform: "translateY(-2px)", boxShadow: "0 18px 40px -28px var(--c-primary-glow)" }, "&:hover [data-arrow]": { transform: "translateX(3px)", color: colors.primaryInk }, focusVisible: { outline: `2px solid ${colors.primary}`, outlineOffset: "2px" } }),
-  cardNum: css("pages-examples-styles-cardNum", { fontFamily: mono, fontSize: "0.75rem", color: colors.primaryInk }),
-  cardTitle: css("pages-examples-styles-cardTitle", { fontSize: "1.0625rem", fontWeight: "600", lineHeight: "1.3" }),
-  cardDesc: css("pages-examples-styles-cardDesc", { flex: "1", fontSize: "0.875rem", color: colors.textDim, lineHeight: "1.6", display: "-webkit-box", overflow: "hidden", raw: { "-webkit-line-clamp": "3", "-webkit-box-orient": "vertical" }, "& code": { fontFamily: mono, fontSize: "0.875em", backgroundColor: colors.bgSecondary, padding: "1px 5px", borderRadius: "4px", color: colors.text } }),
-  cardPkg: css("pages-examples-styles-cardPkg", { marginLeft: "8px", padding: "2px 7px", borderRadius: "999px", border: `1px solid ${colors.borderPrimary}`, fontFamily: mono, fontSize: "0.6875rem", color: colors.primaryInk, whiteSpace: "nowrap" }),
-  cardFoot: css("pages-examples-styles-cardFoot", { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.8125rem", color: colors.textMuted, marginTop: "4px" }),
-  cardArrow: css("pages-examples-styles-cardArrow", { display: "inline-flex", color: colors.textMuted, transition: "transform 0.18s ease, color 0.18s ease" }),
+  header: css("examples-intro", {
+    padding: "32px 0 0", medium: { padding: "52px 0 0" },
+    "& p": { maxWidth: "760px" },
+  }),
+  categories: css("examples-categories", {
+    display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px 24px", marginTop: "28px",
+    padding: "10px 0", borderTop: `1px solid ${colors.border}`, borderBottom: `1px solid ${colors.border}`,
+    "@media (max-width: 600px)": { gap: "2px 16px" },
+  }),
+  jump: css("examples-jump", {
+    display: "inline-flex", alignItems: "center", gap: "7px", minHeight: "40px", color: colors.text, fontSize: ".9rem", fontWeight: "550",
+    "& span": { color: colors.textMuted, fontSize: ".75rem", fontFamily: mono },
+    hover: { color: colors.primaryInk },
+  }),
+  group: css("examples-group", {
+    marginTop: "40px", raw: { "scroll-margin-top": "calc(var(--header-h) + 32px)" },
+    "&:last-of-type": { paddingBottom: "72px" },
+  }),
+  directory: css("examples-directory", {
+    display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "20px", alignItems: "start",
+    "@media (min-width: 960px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(0, 3.2fr)", gap: "5%" },
+  }),
+  groupHead: css("examples-group-heading", {
+    "@media (min-width: 960px)": { position: "sticky", top: "calc(var(--header-h) + 32px)" },
+  }),
+  groupTitle: css("examples-group-title", {
+    fontFamily: "var(--display)", fontSize: "1.55rem", fontWeight: "750", lineHeight: "1.2",
+    letterSpacing: "-.03em", marginBottom: "10px", raw: { "overflow-wrap": "anywhere" },
+  }),
+  groupSub: css("examples-group-description", { fontSize: ".9375rem", lineHeight: "1.6", color: colors.textDim }),
+  grid: css("examples-grid", {
+    display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 310px), 1fr))", gap: "12px",
+  }),
+  card: css("examples-link", {
+    display: "flex", flexDirection: "column", gap: "8px", padding: "20px 22px",
+    backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "12px",
+    color: colors.text, transition: "border-color .18s ease, background-color .18s ease",
+    hover: { borderColor: colors.borderPrimary, backgroundColor: colors.bgSecondary },
+    "&:hover [data-arrow]": { transform: "translateX(3px)", color: colors.primaryInk },
+    focusVisible: { outline: `2px solid ${colors.primary}`, outlineOffset: "2px" },
+  }),
+  cardHead: css("examples-link-heading", { display: "flex", alignItems: "center", gap: "12px" }),
+  cardNum: css("examples-index", { fontFamily: mono, fontSize: ".75rem", color: colors.primaryInk }),
+  cardTitle: css("examples-link-title", { flex: "1", fontSize: "1.0625rem", fontWeight: "600", lineHeight: "1.35", raw: { "overflow-wrap": "anywhere" } }),
+  cardDesc: css("examples-link-desc", {
+    fontSize: ".9rem", color: colors.textDim, lineHeight: "1.6", raw: { "overflow-wrap": "anywhere" },
+    "& code": { fontFamily: mono, fontSize: ".875em", color: colors.text },
+  }),
+  cardPkg: css("examples-package", { fontFamily: mono, fontSize: ".75rem", color: colors.primaryInk }),
+  cardArrow: css("examples-link-arrow", { color: colors.textMuted, flexShrink: 0, transition: "transform .18s ease, color .18s ease" }),
 
   // ── The modal an open example sends to the app's "modal" region: a backdrop, a panel and a bar with the nav ──
   overlay: css("pages-examples-styles-overlay", { display: "flex", alignItems: "stretch", justifyContent: "center", position: "fixed", inset: "0", zIndex: 230, padding: "0", backgroundColor: "rgba(0, 0, 0, 0.45)", backdropFilter: "blur(6px)", animation: `${animations.pageFadeIn} 0.22s ease both`, medium: { padding: "24px" }, large: { padding: "32px 40px" } }),

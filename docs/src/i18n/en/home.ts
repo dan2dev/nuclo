@@ -1,14 +1,12 @@
 // home.ts: the home page's text. The constants are read when a section is built (never at
 // module level), so a locale switch rebuilds them. pt/home.ts and es/home.ts mirror it.
-import { NUCLO_VERSION, NUCLO_GZIP_KB } from "../../generated/nuclo-stats.ts";
+import { NUCLO_GZIP_KB } from "../../generated/nuclo-stats.ts";
 
-export const HERO_BADGE = `Nuclo v${NUCLO_VERSION} · zero dependencies`;
-
-// A *word* is marked: the hero draws a highlight behind it.
-export const HERO_TITLE_LINES = ["Build *explicit*", "interfaces with", "nuclo."];
+// Asterisks mark the API name in the heading.
+export const HERO_TITLE_LINES = ["Mutate.", "Call *update()*.", "Done."];
 
 export const HERO_DESC =
-  "A small, type-safe DOM framework. State stays plain and mutable. You control every update. No proxies, no signals, no virtual DOM.";
+  "Nuclo is a small, type-safe DOM framework. Change plain JavaScript state and decide when the DOM updates. No proxies, signals, or virtual DOM.";
 
 export const INSTALL_CMD = "npm create nuclo@latest";
 
@@ -262,7 +260,7 @@ export const LABELS = {
   copyInstall: "Copy install command",
   howItWorks: "How it works",
   pipelineTitle: "One explicit cycle.",
-  pipelineSub: "State-dependent values, no dependency graph, no scheduler. You decide when they run - a single predictable path from your data to the screen.",
+  pipelineSub: "Change as many values as you like. One call to update() brings the screen in sync with your data.",
   philosophy: "Philosophy",
   features: "Features",
   featuresTitle: "Built for clarity.",
@@ -278,7 +276,7 @@ export const LABELS = {
   readFullDocs: "Read the full docs →",
   examples: "Examples",
   examplesTitle: "See it in action.",
-  examplesSub: "Interactive demos. Explore the code behind each one.",
+  examplesSub: "Try a live example, then open the code to see how it works.",
   viewAllExamples: "View all examples →",
   readTheDocs: "Read the docs",
   addATask: "Add a task…",

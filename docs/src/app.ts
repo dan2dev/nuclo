@@ -17,7 +17,7 @@ import { applyLocale, i18n, localeOf, t } from './i18n/index.ts';
 const appStyles = {
 	// --header-h is the fixed header's height; docs sticky offsets read it too.
 	// --frame is the site's width and --gutter its side margin: s.container's, and the home hero works from them.
-	root: css("app-app-root", { minHeight: '100vh', raw: { '--header-h': '64px', '--frame': '1336px', '--gutter': '28px' }, '@media (max-width: 767px)': { raw: { '--header-h': '56px' } }, '@media (min-width: 601px) and (max-width: 900px)': { raw: { '--gutter': '24px' } }, '@media (max-width: 600px)': { raw: { '--gutter': '18px' } } }),
+	root: css("app-app-root", { minHeight: '100vh', raw: { '--header-h': '76px', '--frame': '1336px', '--gutter': 'clamp(28px, 5vw, 60px)' }, '@media (max-width: 767px)': { raw: { '--header-h': '62px' } }, '@media (min-width: 601px) and (max-width: 900px)': { raw: { '--gutter': '24px' } }, '@media (max-width: 600px)': { raw: { '--gutter': '18px' } } }),
   main: css("app-main", { minHeight: 'calc(100vh - 160px)', paddingTop: 'calc(var(--header-h) + 20px)', animation: `${animations.pageFadeIn} 0.28s ease backwards` }), // not `both`: a leftover transform would trap the docs' fixed elements
   errorState: css("app-errorState", { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '400px', gap: '12px', padding: '48px' }),
   errorTitle: css("app-errorTitle", { fontSize: '15px', fontWeight: '600', color: '#ef4444' }),

@@ -1,11 +1,9 @@
 // home.ts: the home page's text. The constants are read when a section is built (never at
 // module level), so a locale switch rebuilds them. pt/home.ts and es/home.ts mirror it.
-import { NUCLO_VERSION, NUCLO_GZIP_KB } from "../../generated/nuclo-stats.ts";
+import { NUCLO_GZIP_KB } from "../../generated/nuclo-stats.ts";
 
-export const HERO_BADGE = `Nuclo v${NUCLO_VERSION} · zero dependências`;
-
-// A *word* is marked: the hero draws a highlight behind it.
-export const HERO_TITLE_LINES = ["Construa interfaces", "*explícitas*", "com o nuclo."];
+// Asterisks mark the API name in the heading.
+export const HERO_TITLE_LINES = ["Altere o estado.", "Chame *update()*.", "Pronto."];
 
 export const HERO_DESC =
   "Um framework DOM pequeno e totalmente tipado. O estado continua sendo JavaScript puro e mutável, e cada atualização acontece quando você decide. Sem proxies, sem signals, sem DOM virtual.";

@@ -4,6 +4,7 @@ import { toggleTheme, isDark } from "../theme.ts";
 import { docsSection } from "../docs-state.ts";
 import { NucloBrand } from "./NucloBrand.ts";
 import { GRADIENT, box, brandBox, brandIcon } from "./brand-geometry.ts";
+import { NUCLO_VERSION } from "../generated/nuclo-stats.ts";
 import { GitHubSvg } from "./icons.ts";
 import { animations } from "../styles/animations.ts";
 import { LOCALES, LOCALE_CODES, i18n, loadLocale, type Locale, t } from "../i18n/index.ts";
@@ -59,7 +60,7 @@ const st = {
   bar: css("components-header-bar", { userSelect: "none", position: "fixed", top: "0", left: "0", right: "0", zIndex: 220, height: "var(--header-h)", backgroundColor: colors.bgNav, boxShadow: `inset 0 -1px 0 ${colors.border}` }),
   // Three zones in the wide frame: the brand (and on docs pages, where you are), the nav dead centre, the actions.
   // The side columns share what is left equally, so the nav stays put while the logo's word comes and goes
-  row: css("components-header-row", { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", columnGap: "24px", height: "100%" }),
+  row: css("components-header-row", { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", columnGap: "clamp(12px, 1.8vw, 24px)", height: "100%" }),
   brand: css("components-header-brand", { gridColumn: "1", display: "flex", alignItems: "center", gap: "14px", minWidth: 0 }),
   // The lockup, drawn once as the page loads, like the footer's. Once the page scrolls the pen un-draws
   // the word, and once it is gone the link closes on the icon (keeping its "Nuclo home" label); back at
@@ -71,30 +72,41 @@ const st = {
     // middle and the word's. The lift holds while the word comes and goes, so the icon never moves up or down
     "& > svg": { height: "var(--logo-h)", width: "auto", transform: "translateY(calc(var(--logo-h) * -0.03))" },
     '&[data-docs="on"] > svg[data-word="off"]': { clipPath: `inset(0 ${(100 * (1 - ICON_FRAC)).toFixed(2)}% 0 0)`, marginRight: `calc(var(--logo-h) * ${(LOCKUP_W * (ICON_FRAC - 1)).toFixed(4)})` },
-    [DESKTOP]: { raw: { "--logo-h": "36px" }, padding: "4px 9px" } }),
+    '& > svg[data-word="off"] ~ span': { opacity: "0" },
+    [DESKTOP]: { raw: { "--logo-h": "32px" }, padding: "4px 9px" } }),
 
-  // A three-way toggle: the links sit in a track as tall as the bar's buttons (its corners follow the pills' at its
-  // 4px inset), and the current page sits on a handle that slides between them, taking each label's width.
-  // Until the nav has measured the handle (and without JS) the current link wears the plate itself.
-  nav: css("components-header-nav", { position: "relative", gridColumn: "2", display: "none", alignItems: "center", gap: "2px", padding: "4px", borderRadius: "14px", backgroundColor: colors.bgNavTrack, boxShadow: `inset 0 0 0 1px ${colors.border}`, [DESKTOP]: { display: "flex" },
-    // The picked link drops its hover plate at once (no fade over the arriving handle) and has no hover of its own
-    '&[data-ready] > a[aria-current="page"]': { backgroundColor: "transparent", boxShadow: "none", transition: `color 0.2s ${EASE}, transform 0.2s ${EASE}` },
-    "&[data-ready] > span": { opacity: "1", transition: `transform 0.45s ${SLIDE}, width 0.45s ${SLIDE}, opacity 0.2s ${EASE}` },
+  version: css("components-header-version", {
+    display: "none", raw: { "margin-inline-start": "12px" }, color: colors.textDim, fontSize: ".75rem", fontFamily: "ui-monospace, monospace",
+    border: `1px solid ${colors.border}`, borderRadius: "6px", padding: "1px 7px",
+    "@media (min-width: 980px)": { display: "inline-flex" },
+  }),
+  // SSR underlines the current link until the sliding line has been measured.
+  nav: css("components-header-links", {
+    position: "relative", gridColumn: "2", display: "none", alignItems: "center", height: "100%",
+    gap: "clamp(18px, 2.5vw, 36px)", [DESKTOP]: { display: "flex" },
+    '&[data-ready] > a[aria-current="page"]': { boxShadow: "none" },
+    "@media (max-width: 960px)": { gap: "16px" },
+    "&[data-ready] > span": { opacity: "1", transition: `transform 0.35s ${SLIDE}, width 0.35s ${SLIDE}, opacity 0.2s ${EASE}` },
     '&[data-ready][data-at="-1"] > span': { opacity: "0" },
-    "@media (prefers-reduced-motion: reduce)": { "&[data-ready][data-at] > span": { transition: "none" } } }),
-  handle: css("components-header-handle", { position: "absolute", top: "4px", left: "0", height: "28px", width: "var(--w, 0px)", transform: "translateX(var(--x, 0px))", borderRadius: "10px", ...plateOn, opacity: "0", pointerEvents: "none" }),
-  // A link is a pill above the handle. Hover lays a solid grey plate under it; the current page sits on the solid
-  // orange handle, so the bar's bottom edge is left to the reading line.
-  navLink: css("components-header-navLink", { position: "relative", display: "flex", alignItems: "center", height: "28px", padding: "0 14px", borderRadius: "10px", fontSize: "14px", fontWeight: "500", letterSpacing: "0.01em", color: colors.textDim, whiteSpace: "nowrap", transition: `color 0.2s ${EASE}, background-color 0.2s ${EASE}, box-shadow 0.2s ${EASE}, transform 0.2s ${EASE}`,
-    hover: { color: colors.text, backgroundColor: colors.bgLight }, active: { transform: "scale(0.96)" }, focusVisible: { ...ring, outlineOffset: "1px" } }),
-  navLinkOn: css("components-header-navLinkOn", { color: colors.primaryText, ...plateOn, hover: { color: colors.primaryText, ...plateOn } }),
+    "@media (prefers-reduced-motion: reduce)": { "&[data-ready][data-at] > span": { transition: "none" } },
+  }),
+  handle: css("components-header-underline", {
+    position: "absolute", bottom: "0", left: "0", height: "2px", width: "var(--w, 0px)",
+    transform: "translateX(var(--x, 0px))", backgroundColor: colors.primary, opacity: "0", pointerEvents: "none",
+  }),
+  navLink: css("components-header-link", {
+    display: "flex", alignItems: "center", height: "100%", fontSize: "0.9375rem", fontWeight: "550",
+    color: colors.textDim, whiteSpace: "nowrap", transition: "color 0.18s",
+    hover: { color: colors.text }, focusVisible: { ...ring, outlineOffset: "1px" },
+  }),
+  navLinkOn: css("components-header-current", { color: colors.text, boxShadow: `inset 0 -2px ${colors.primary}` }),
 
   crumbDivider: css("components-header-crumbDivider", { display: "none", flexShrink: 0, width: "1px", height: "18px", backgroundColor: colors.borderLight, "@media (min-width: 1100px)": { display: "block" } }),
   crumb: css("components-header-crumb", { display: "none", alignItems: "center", gap: "8px", minWidth: 0, fontSize: "13px", color: colors.textMuted, whiteSpace: "nowrap", "@media (min-width: 1100px)": { display: "flex" } }),
   crumbSep: css("components-header-crumbSep", { color: colors.border, fontSize: "15px" }),
   crumbTitle: css("components-header-crumbTitle", { maxWidth: "280px", overflow: "hidden", textOverflow: "ellipsis", color: colors.textDim, fontWeight: "500" }),
 
-  right: css("components-header-right", { gridColumn: "3", justifySelf: "end", display: "flex", alignItems: "center", gap: "4px" }),
+  right: css("components-header-right", { gridColumn: "3", justifySelf: "end", display: "flex", alignItems: "center", gap: "6px" }),
   iconBtn: css("components-header-iconBtn", { ...iconBtn, display: "none", width: "36px", height: "36px", [DESKTOP]: { display: "flex" } }),
   locale: css("components-header-locale", { display: "flex", alignItems: "center", gap: "8px", height: "44px", padding: "0 10px", borderRadius: "10px", fontSize: "13px", color: colors.textDim, cursor: "pointer", [CAN_HOVER]: { hover: { color: colors.text, backgroundColor: colors.border } }, focusVisible: ring, [DESKTOP]: { height: "36px" } }),
   languageDialog: css("components-header-languageDialog", { width: "min(700px, calc(100vw - 32px))", maxHeight: "calc(100dvh - 32px)", margin: "auto", padding: "0", border: `1px solid ${colors.borderLight}`, borderRadius: "24px", backgroundColor: colors.bgCard, color: colors.text, boxShadow: "0 32px 120px #0008", overflow: "hidden",
@@ -207,6 +219,7 @@ export function Header() {
         return docs ? "on" : "off";
       } },
       brand,
+      when(() => route() !== "docs", span(st.version, { dir: "ltr" }, `v${NUCLO_VERSION}`)),
     );
   }
 
@@ -241,6 +254,7 @@ export function Header() {
       } },
       LineIcon("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M3 12h18 M12 3a18 18 0 0 1 0 18 18 18 0 0 1 0-18", 17),
       () => LOCALES[i18n.locale].name,
+      LineIcon("M6 9l6 6 6-6", 14),
     );
   }
 
@@ -405,8 +419,8 @@ export function Header() {
         div(
           st.right,
           LanguageButton(),
-          a(st.iconBtn, { href: GITHUB_URL, target: "_blank", rel: "noopener noreferrer", "aria-label": t.nav.nucloOnGitHub }, GitHubSvg({ size: 18 })),
-          ThemeToggle(st.iconBtn),
+          ThemeToggle(st.iconBtn, 19),
+          a(st.iconBtn, { href: GITHUB_URL, target: "_blank", rel: "noopener noreferrer", "aria-label": t.nav.nucloOnGitHub }, GitHubSvg({ size: 21 })),
           button(
             st.menuBtn,
             {

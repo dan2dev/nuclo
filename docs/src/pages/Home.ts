@@ -3,6 +3,7 @@ import { applyLocale, loadLocale, localeOf, localePath, t, type Locale } from ".
 import { s } from "../styles.ts";
 import {
   HomeHeroSection,
+  PlaygroundSection,
   PipelineSection,
   PhilosophySection,
   FeaturesSection,
@@ -29,6 +30,7 @@ export function HomePage(ctx: RouteContext, { data }: PageProps<Locale | null>) 
   return div(
     { id: "home-page" },
     HomeHeroSection(),
+    PlaygroundSection(),
     PipelineSection(),
     PhilosophySection(),
     FeaturesSection(),

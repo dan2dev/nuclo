@@ -94,7 +94,11 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
   }
 
   const query = () => filter.trim().toLowerCase();
-  const matches = (id: string) => !!SECTION_MAP.get(id)?.title.toLowerCase().includes(query());
+  // Search the localized headings as well as stable API names and URL fragments.
+  const terms = new Map(SECTIONS.map(({ id, title, groupTitle, headings }) => [
+    id, [id, title, groupTitle, ...headings.map(h => h.text), id === "api-hydrate" ? "hydration" : ""].join(" ").toLowerCase(),
+  ]));
+  const matches = (id: string) => !query() || !!terms.get(id)?.includes(query());
   const isOpen = (group: (typeof DOC_GROUPS)[number]) =>
     !!query() || (toggled[group.title] ?? SECTION_MAP.get(activeId)?.groupTitle === group.title);
 
@@ -269,6 +273,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     return label(
       wrapStyle,
       span(ds.srOnly, L.filterSections),
+      span(ds.magnifier, { "aria-hidden": "true" }, icon(16, "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 15.5 21 21")),
       input(
         ds.filter,
         { type: "search", placeholder: L.filter, autocomplete: "off", value: () => filter },
@@ -279,29 +284,33 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
 
   // Collapsible groups; while filtering, every group is open and empty ones hide.
   function NavGroups() {
-    return DOC_GROUPS.map(group =>
-      div(
-        { class: () => group.sections.some(matches) ? "" : ds.hidden.className },
-        button(
-          ds.navGroupButton,
-          { type: "button", "aria-expanded": () => String(isOpen(group)) },
-          span(group.title),
-          icon(14, CHEVRON),
-          {
-            onClick: () => {
-              if (query()) return;
-              toggled[group.title] = !isOpen(group);
-              update();
-            },
-          },
-        ),
+    const count = () => SECTIONS.filter(section => matches(section.id)).length;
+    return [
+      when(() => !!query(), div(ds.resultCount, { role: "status" }, () => `${L.docsSections} · ${count()}`)),
+      ...DOC_GROUPS.map(group =>
         div(
-          ds.navLinks,
-          { class: () => cx(ds.navLinks, isOpen(group) ? null : ds.hidden).className },
-          ...group.sections.map(id => SectionLink(id)),
+          { class: () => group.sections.some(matches) ? "" : ds.hidden.className },
+          button(
+            ds.navGroupButton,
+            { type: "button", "aria-expanded": () => String(isOpen(group)) },
+            span(group.title),
+            icon(14, CHEVRON),
+            {
+              onClick: () => {
+                if (query()) return;
+                toggled[group.title] = !isOpen(group);
+                update();
+              },
+            },
+          ),
+          div(
+            ds.navLinks,
+            { class: () => cx(ds.navLinks, isOpen(group) ? null : ds.hidden).className },
+            ...group.sections.map(id => SectionLink(id)),
+          ),
         ),
-      )
-    );
+      ),
+    ];
   }
 
   function DocsIntro() {
@@ -311,7 +320,6 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
         ds.heroShell,
         div(
           ds.heroCopy,
-          div(ds.eyebrow, L.documentation),
           h1(L.title),
           p(ds.lead, L.lead),
         ),
@@ -323,14 +331,14 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
       div(
         ds.quickstart,
         div(
-          ds.quickstartCopy,
-          span(ds.quickstartLabel, L.quickStart),
+          ds.quickstartCopy, { dir: "ltr" },
+          span(ds.prompt, { "aria-hidden": "true" }, "$"),
           code(ds.quickstartCode, "npm create nuclo@latest"),
         ),
         a(
           ds.quickstartLink,
           { href: "#quick-start" },
-          L.quickStartLink,
+          L.quickStartLink, icon(15, "M4 12h16m-6-6 6 6-6 6"),
           {
             onClick: (e) => {
               e.preventDefault();

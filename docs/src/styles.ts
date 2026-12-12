@@ -61,7 +61,7 @@ export const s = {
 
   sectionLabel: css("styles-sectionLabel", { fontSize: '0.875rem', fontWeight: '600', color: colors.primaryInk, marginBottom: '12px' }),
 
-  sectionTitle: css("styles-sectionTitle", { fontSize: '2rem', fontWeight: '700', lineHeight: '1.15', letterSpacing: '-0.02em', marginBottom: '14px', medium: { fontSize: '2.5rem' } }),
+  sectionTitle: css("styles-sectionTitle", { fontFamily: 'var(--display)', fontSize: 'clamp(2rem, 3.6vw, 3.125rem)', fontWeight: '760', lineHeight: '1.12', letterSpacing: '-0.04em', marginBottom: '16px' }),
 
   sectionSub: css("styles-sectionSub", { fontSize: '1.0625rem', color: colors.textDim, maxWidth: '600px', lineHeight: '1.65' }),
 
