@@ -42,7 +42,7 @@ function Catalog() {
   const L = examplesText().LABELS;
   const groups = exampleGroups();
   const cards = groups.flatMap(group => group.examples);
-  const index = new Map(cards.map(ex => [ex, `${ex.title} ${ex.id} ${ex.group} ${summary(ex.desc)}`.toLowerCase()]));
+  const index = new Map(cards.map(ex => [ex, [ex.title, ex.id, ex.group, ex.install, summary(ex.desc)].join(" ").toLowerCase()]));
   let category: ExampleGroup["key"] | null = null;
   let query = "";
   let results = groups;
