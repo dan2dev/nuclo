@@ -97,8 +97,10 @@ export const items: Record<string, { title: string; desc: string }> = {
 
 export const LABELS = {
   examples: "الأمثلة",
-  title: "أمثلة عملية، وعروض حيّة.",
-  sub: "اختر مثالًا لتفتحه بملء الشاشة: المعاينة الحية وكوده المصدري جنبًا إلى جنب.",
+  sub: "جرّب العروض التفاعلية واستكشف كود Nuclo لكل مثال.",
+  search: "ابحث في الأمثلة",
+  noResults: "لم يتم العثور على أمثلة",
+  clearFilters: "مسح عوامل التصفية",
   needsPackage: (pkg: string) => `يتطلب حزمة ${pkg}`,
   // The example modal
   openInStackBlitz: "فتح في StackBlitz",

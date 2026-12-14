@@ -97,8 +97,10 @@ export const items: Record<string, { title: string; desc: string }> = {
 
 export const LABELS = {
   examples: "示例",
-  title: "实用示例，实时演示。",
-  sub: "挑一个示例全屏打开，运行效果和源码并排呈现。",
+  sub: "运行交互式演示，查看背后的 Nuclo 源码。",
+  search: "搜索示例",
+  noResults: "未找到示例",
+  clearFilters: "清除筛选条件",
   needsPackage: (pkg: string) => `需要 ${pkg} 包`,
   // The example modal
   openInStackBlitz: "在 StackBlitz 中打开",
