@@ -97,8 +97,10 @@ export const items: Record<string, { title: string; desc: string }> = {
 
 export const LABELS = {
   examples: "Примеры",
-  title: "Практические примеры. Живые демо.",
-  sub: "Выберите пример, и он откроется на весь экран: превью и исходный код рядом.",
+  sub: "Запускайте демо и изучайте исходный код примеров на Nuclo.",
+  search: "Поиск примеров",
+  noResults: "Примеры не найдены",
+  clearFilters: "Сбросить фильтры",
   needsPackage: (pkg: string) => `Требуется пакет ${pkg}`,
   // The example modal
   openInStackBlitz: "Открыть в StackBlitz",

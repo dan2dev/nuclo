@@ -148,3 +148,17 @@ test("standalone app pages use English independently of the preceding locale", a
     expect(html).toContain('<html lang="en" dir="ltr"');
   }
 });
+
+test("the examples catalog renders all links before hydration and stays out of direct demo pages", async () => {
+  for (const locale of ["en", "pt-br", "ar"]) {
+    const path = `/${locale}/examples`;
+    const catalog = (await (await request(path)).text()).split("<body>")[1]!;
+    expect(catalog).toContain('type="search"');
+    for (const { id } of ALL_EXAMPLES) {
+      expect(catalog).toContain(`href="${path}/${id}"`);
+    }
+    const detail = (await (await request(`${path}/counter`)).text()).split("<body>")[1]!;
+    expect(detail).not.toContain('type="search"');
+    expect(detail).not.toContain(`href="${path}/kanban"`);
+  }
+});

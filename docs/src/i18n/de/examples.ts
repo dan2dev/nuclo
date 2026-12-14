@@ -97,8 +97,10 @@ export const items: Record<string, { title: string; desc: string }> = {
 
 export const LABELS = {
   examples: "Beispiele",
-  title: "Praxisnahe Beispiele. Live-Demos.",
-  sub: "Öffne ein Beispiel im Vollbild: Live-Vorschau und Quellcode liegen nebeneinander.",
+  sub: "Teste die Demos und sieh dir den Nuclo-Code dahinter an.",
+  search: "Beispiele suchen",
+  noResults: "Keine Beispiele gefunden",
+  clearFilters: "Filter zurücksetzen",
   needsPackage: (pkg: string) => `Benötigt das Paket ${pkg}`,
   // The example modal
   openInStackBlitz: "In StackBlitz öffnen",

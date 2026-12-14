@@ -4,24 +4,6 @@ import { animations } from "../../styles/animations.ts";
 const mono = "ui-monospace, monospace";
 
 export const es = {
-  // Page header: label / title / sub come from the shared section styles (s.sectionLabel …).
-  header: css("pages-examples-styles-header", { animation: `${animations.riseIn} 0.58s cubic-bezier(0.22, 1, 0.36, 1) both`, padding: "40px 0 0", medium: { padding: "56px 0 0" } }),
-
-  // ── The grid: one section per group, cards link to /examples/:id ──
-  group: css("pages-examples-styles-group", { animation: `${animations.riseIn} 0.58s cubic-bezier(0.22, 1, 0.36, 1) both`, padding: "40px 0 0", "&:last-of-type": { paddingBottom: "72px" } }),
-  groupHead: css("pages-examples-styles-groupHead", { display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "18px" }),
-  groupTitle: css("pages-examples-styles-groupTitle", { fontSize: "1.25rem", fontWeight: "600", letterSpacing: "-0.01em" }),
-  groupCount: css("pages-examples-styles-groupCount", { fontFamily: mono, fontSize: "0.8125rem", color: colors.textMuted }),
-  groupSub: css("pages-examples-styles-groupSub", { fontSize: "0.9375rem", color: colors.textDim, marginBottom: "18px", marginTop: "-10px" }),
-  grid: css("pages-examples-styles-grid", { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 270px), 1fr))", gap: "14px" }),
-  card: css("pages-examples-styles-card", { display: "flex", flexDirection: "column", gap: "10px", minHeight: "164px", padding: "20px 20px 16px", backgroundColor: colors.bgCard, border: `1px solid ${colors.border}`, borderRadius: "14px", color: colors.text, textDecoration: "none", animation: `${animations.riseIn} 0.5s cubic-bezier(0.22, 1, 0.36, 1) both`, transition: "border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease", hover: { borderColor: colors.borderPrimary, transform: "translateY(-2px)", boxShadow: "0 18px 40px -28px var(--c-primary-glow)" }, "&:hover [data-arrow]": { transform: "translateX(3px)", color: colors.primaryInk }, focusVisible: { outline: `2px solid ${colors.primary}`, outlineOffset: "2px" } }),
-  cardNum: css("pages-examples-styles-cardNum", { fontFamily: mono, fontSize: "0.75rem", color: colors.primaryInk }),
-  cardTitle: css("pages-examples-styles-cardTitle", { fontSize: "1.0625rem", fontWeight: "600", lineHeight: "1.3" }),
-  cardDesc: css("pages-examples-styles-cardDesc", { flex: "1", fontSize: "0.875rem", color: colors.textDim, lineHeight: "1.6", display: "-webkit-box", overflow: "hidden", raw: { "-webkit-line-clamp": "3", "-webkit-box-orient": "vertical" }, "& code": { fontFamily: mono, fontSize: "0.875em", backgroundColor: colors.bgSecondary, padding: "1px 5px", borderRadius: "4px", color: colors.text } }),
-  cardPkg: css("pages-examples-styles-cardPkg", { marginLeft: "8px", padding: "2px 7px", borderRadius: "999px", border: `1px solid ${colors.borderPrimary}`, fontFamily: mono, fontSize: "0.6875rem", color: colors.primaryInk, whiteSpace: "nowrap" }),
-  cardFoot: css("pages-examples-styles-cardFoot", { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.8125rem", color: colors.textMuted, marginTop: "4px" }),
-  cardArrow: css("pages-examples-styles-cardArrow", { display: "inline-flex", color: colors.textMuted, transition: "transform 0.18s ease, color 0.18s ease" }),
-
   // ── The modal an open example sends to the app's "modal" region: a backdrop, a panel and a bar with the nav ──
   overlay: css("pages-examples-styles-overlay", { display: "flex", alignItems: "stretch", justifyContent: "center", position: "fixed", inset: "0", zIndex: 230, padding: "0", backgroundColor: "rgba(0, 0, 0, 0.45)", backdropFilter: "blur(6px)", animation: `${animations.pageFadeIn} 0.22s ease both`, medium: { padding: "24px" }, large: { padding: "32px 40px" } }),
   panel: css("pages-examples-styles-panel", { display: "flex", flexDirection: "column", width: "100%", maxWidth: "1240px", minHeight: "0", backgroundColor: colors.bg, border: `1px solid ${colors.border}`, boxShadow: "0 40px 90px -40px rgba(0,0,0,0.5)", overflow: "hidden", medium: { borderRadius: "18px" } }),

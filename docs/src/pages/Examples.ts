@@ -1,49 +1,139 @@
 /**
- * /examples - the grid of every example. A card opens its example as a layer
- * (see examples/open.ts), so the grid stays mounted beneath the modal. A direct
- * load of /examples/:id renders the example as this page's child route instead:
- * it lands in outlet() and sends its modal to the app's region the same way,
- * and the grid fills in after hydration (showPageBeneath).
+ * A card opens its example as a layer, leaving the filtered catalog mounted.
+ * Direct links render the child route alone until hydration (showPageBeneath).
  */
 import type { DataLoader, PageProps, RouteContext } from "nuclo-router";
 import { applyLocale, loadLocale, type Locale } from "../i18n/index.ts";
 import { s } from "../styles.ts";
 import { withCode } from "../components/inline-code.ts";
-import { es } from "./examples/styles.ts";
+import { gallery as g } from "./examples/gallery-styles.ts";
+import { Thumbnail, Wave } from "./examples/illustrations.ts";
 import { exampleGroups, examplesText, type Example, type ExampleGroup } from "./examples/registry.ts";
 import { exampleHref, onOpenExample } from "./examples/open.ts";
-import { showPageBeneath } from "./examples/frame.ts";
+import { isExampleOpen, showPageBeneath } from "./examples/frame.ts";
 
-function ArrowIcon() {
+function Icon(d: string) {
   return svgSvg(
-    { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
-    pathSvg({ d: "M5 12h14 M13 6l6 6-6 6" }),
+    { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
+    pathSvg({ d }),
   );
 }
 
-function Card(ex: Example, index: number) {
+function summary(description: string) {
+  const first = description.split(/(?<=[.!?])\s+|(?<=[。！？])/u, 1)[0];
+  return description.length > 104 && first.length >= 48 ? first : description;
+}
+
+function Card(ex: Example) {
   return a(
-    es.card,
-    { href: exampleHref(ex.id), style: { animationDelay: `${Math.min(index, 8) * 40}ms` }, onClick: onOpenExample(ex.id) },
-    span(es.cardNum, String(index + 1).padStart(2, "0")),
-    h3(es.cardTitle, ex.title),
-    p(es.cardDesc, ...withCode(ex.desc)),
+    g.card,
+    { href: exampleHref(ex.id), onClick: onOpenExample(ex.id) },
+    div(g.art, { "aria-hidden": "true", dir: "ltr" }, Thumbnail(ex.id)),
     div(
-      es.cardFoot,
-      span(ex.group, ex.install ? span(es.cardPkg, { title: examplesText().LABELS.needsPackage(ex.install) }, `+ ${ex.install}`) : null),
-      span(es.cardArrow, { "data-arrow": "" }, ArrowIcon()),
+      g.copy,
+      h3(g.cardTitle, ex.title, Icon("M5 19 18 6M6 6h12v12")),
+      p(g.description, ...withCode(summary(ex.desc))),
+      ex.install ? span(g.package, { title: examplesText().LABELS.needsPackage(ex.install) }, `+ ${ex.install}`) : null,
     ),
   );
 }
 
-function Group(group: ExampleGroup, offset: number) {
-  return section(
-    es.group,
+function Catalog() {
+  const L = examplesText().LABELS;
+  const groups = exampleGroups();
+  const cards = groups.flatMap(group => group.examples);
+  const index = new Map(cards.map(ex => [ex, [ex.title, ex.id, ex.group, ex.install, summary(ex.desc)].join(" ").toLowerCase()]));
+  let category: ExampleGroup["key"] | null = null;
+  let query = "";
+  let results = groups;
+  let catalog: HTMLElement;
+  const scopeId = "examples-catalog";
+
+  function filter() {
+    const terms = query.trim().toLowerCase().split(/\s+/);
+    results = groups.filter(group => !category || group.key === category).map(group => ({
+      ...group,
+      examples: group.examples.filter(ex => terms.every(term => index.get(ex)!.includes(term))),
+    })).filter(group => group.examples.length);
+    update(scopeId);
+    // If the controls are pinned, bring the first match back into view.
+    const top = catalog.getBoundingClientRect().top;
+    const inset = parseFloat(getComputedStyle(catalog).scrollMarginTop);
+    if (top < inset) catalog.scrollIntoView({ block: "start" });
+  }
+
+  function clearFilters() {
+    query = "";
+    category = null;
+    filter();
+    const active = catalog.querySelector<HTMLElement>('[aria-pressed="true"]');
+    active?.focus({ preventScroll: true });
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function Category(group?: ExampleGroup) {
+    const key = group?.key ?? null;
+    return button(
+      g.tab,
+      {
+        type: "button", "aria-pressed": () => String(category === key),
+        onClick: (event) => {
+          category = key;
+          filter();
+          (event.currentTarget as HTMLElement).scrollIntoView({ inline: "nearest", block: "nearest" });
+        },
+      },
+      group?.title ?? L.allExamples,
+      !group ? span(g.count, String(cards.length)) : null,
+    );
+  }
+
+  return div(
+    g.catalog, scope(scopeId),
+    on("mount", el => { catalog = el; }),
     div(
-      s.container,
-      div(es.groupHead, h2(es.groupTitle, group.title), span(es.groupCount, `${group.examples.length}`)),
-      p(es.groupSub, group.sub),
-      div(es.grid, ...group.examples.map((ex, i) => Card(ex, offset + i))),
+      g.toolbar,
+      div(g.categories, { role: "group", "aria-label": L.examplesNavigation }, Category(), ...groups.map(Category)),
+      label(
+        g.search,
+        Icon("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6"),
+        input(
+          {
+            type: "search", placeholder: L.search, "aria-label": L.search, value: () => query,
+            onInput: event => { query = (event.target as HTMLInputElement).value; filter(); },
+          },
+          on("mount", el => {
+            function shortcut(event: KeyboardEvent) {
+              if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || isExampleOpen()) return;
+              if (document.querySelector('[role="dialog"]') || (event.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+              event.preventDefault();
+              el.focus();
+            }
+            document.addEventListener("keydown", shortcut);
+            return () => document.removeEventListener("keydown", shortcut);
+          }),
+        ),
+        kbd({ "aria-hidden": "true" }, "/"),
+      ),
+    ),
+    span(g.status, { role: "status" }, () => {
+      const count = results.reduce((n, group) => n + group.examples.length, 0);
+      return count ? `${L.examples} (${count})` : L.noResults;
+    }),
+    div(
+      ...groups.map(group => {
+        const matches = () => results.find(item => item.key === group.key)?.examples ?? [];
+        return section(
+          g.group, { hidden: () => !matches().length },
+          h2(g.groupTitle, group.title, span(g.count, () => String(matches().length))),
+          when(() => category === group.key && !query.trim(), p(g.groupSub, group.sub)),
+          div(g.grid, list(matches, Card)),
+        );
+      }),
+      when(() => !results.length, div(g.empty,
+        h2(L.noResults),
+        button({ type: "button", onClick: clearFilters }, L.clearFilters),
+      )),
     ),
   );
 }
@@ -53,25 +143,18 @@ export const load: DataLoader<Locale | null> = (ctx) => loadLocale(ctx.params);
 export function ExamplesPage(_ctx: RouteContext, { outlet, data }: PageProps<Locale | null>) {
   applyLocale(data);
   const L = examplesText().LABELS;
-  let offset = 0;
-  const groups = exampleGroups().map((g) => {
-    const node = Group(g, offset);
-    offset += g.examples.length;
-    return node;
-  });
-
   return div(
-    { id: "examples-page" },
-    div(
-      es.header,
-      div(
-        s.container,
-        div(s.sectionLabel, L.examples),
-        h1(s.sectionTitle, L.title),
-        p(s.sectionSub, L.sub),
+    s.container, { id: "examples-page" },
+    when(showPageBeneath,
+      div(g.hero,
+        div(g.titleRow,
+          h1(g.title, L.examples, span({ "aria-hidden": "true" }, ".")),
+          div(g.wave, { "aria-hidden": "true" }, Wave()),
+        ),
+        p(g.subtitle, L.sub),
       ),
+      Catalog(),
     ),
-    when(showPageBeneath, ...groups),
     outlet(),
   );
 }
