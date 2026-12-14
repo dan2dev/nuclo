@@ -14,8 +14,6 @@ Nuclo is a small DOM library for TypeScript. You build the page with plain funct
 
 Nuclo has no virtual DOM, no compiler, no proxies and no signals.
 
-**Status: alpha.** Nuclo has not reached 1.0, so its API can still change between releases. Pin the version you install and test your app before you upgrade.
-
 ```ts
 // main.ts
 import 'nuclo'
@@ -30,6 +28,8 @@ const App = () =>
 
 render(App, document.getElementById('app')!)
 ```
+
+> **Status: alpha.** Nuclo has not reached 1.0, so its API can still change between releases. Pin the version you install and test your app before you upgrade.
 
 #### The mental model
 

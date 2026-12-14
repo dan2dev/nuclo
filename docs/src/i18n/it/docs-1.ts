@@ -13,7 +13,6 @@ export const GROUPS_1: DocGroupText[] = [
         content: `
       <p>Nuclo è una piccola libreria DOM per TypeScript. Costruisci la pagina con semplici funzioni come <code>div()</code> e <code>button()</code>, tieni lo stato in normali variabili e chiami <code>update()</code> quando la pagina deve cambiare.</p>
       <p>Niente virtual DOM, niente compilatore, niente proxy, niente signal.</p>
-      <p><strong>Stato: alpha.</strong> Nuclo non è ancora arrivato alla 1.0, quindi la sua API può ancora cambiare da una release all'altra. Blocca la versione che installi e prova la tua app prima di aggiornare.</p>
       ${code("main.ts", `
 import 'nuclo'
 
@@ -27,6 +26,7 @@ const App = () =>
 
 render(App, document.getElementById('app')!)
 `)}
+      <div class="docs-callout"><strong>Stato: alpha.</strong> Nuclo non è ancora arrivato alla 1.0, quindi la sua API può ancora cambiare da una release all'altra. Blocca la versione che installi e prova la tua app prima di aggiornare.</div>
       <h3>Il modello mentale</h3>
       <ol>
         <li>Descrivi la UI con i builder dei tag.</li>

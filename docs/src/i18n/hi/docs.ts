@@ -13,6 +13,7 @@ export const LABELS = {
   quickStartLink: "Quick start",
   nucloMark: "Nuclo logo",
   facts: { release: "मौजूदा release", builders: "Tag builders", gzipped: "Core, gzip के बाद", model: "Runtime model", modelValue: "Explicit" },
+  noResults: "कोई सेक्शन नहीं मिला",
   filterSections: "Sections को filter करें",
   filter: "Filter",
   closeNavigator: "Navigator बंद करें",

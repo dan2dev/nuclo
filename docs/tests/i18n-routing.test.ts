@@ -97,6 +97,16 @@ for (const locale of LOCALE_CODES) {
       expect(head).toContain(`<meta name="twitter:description" content="${escape(page.description)}"`);
       expect(head).toContain(`<meta property="og:locale" content="${LOCALES[locale].og}"`);
       expect(html).toContain(escape(t.footer.builtWith));
+      if (suffix === "/docs") {
+        const frames = html.match(/class="code-block-frame"/g) ?? [];
+        const controls = [...html.matchAll(/<button class="code-block-copy"[^>]*>([^<]*)<\/button>/g)];
+        expect(frames.length).toBeGreaterThan(0);
+        expect(controls).toHaveLength(frames.length);
+        expect(controls.every(([, label]) => label === t.common.copy)).toBe(true);
+        for (const [, target] of html.matchAll(/href="#([^"]+--[^"]+)"/g)) {
+          expect(html.includes(`id="${target}"`)).toBe(true);
+        }
+      }
       if (suffix.endsWith("counter")) {
         expect(/class="[^"]*codeBlockFilename[^"]*">Counter\.ts</.test(html.replace(/<!--[\s\S]*?-->/g, ""))).toBe(true);
       }

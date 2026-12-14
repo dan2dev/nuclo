@@ -13,6 +13,7 @@ export const LABELS = {
   quickStartLink: "快速开始",
   nucloMark: "Nuclo 标志",
   facts: { release: "当前版本", builders: "标签构建函数", gzipped: "核心，gzip 压缩后", model: "运行时模型", modelValue: "显式更新" },
+  noResults: "未找到匹配的章节",
   filterSections: "筛选章节",
   filter: "筛选",
   closeNavigator: "关闭导航",

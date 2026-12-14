@@ -13,6 +13,7 @@ export const LABELS = {
   quickStartLink: "Schnellstart",
   nucloMark: "Nuclo-Logo",
   facts: { release: "Aktuelle Version", builders: "Tag-Builder", gzipped: "Kern, gzip-komprimiert", model: "Runtime-Modell", modelValue: "Explizit" },
+  noResults: "Keine passenden Abschnitte",
   filterSections: "Abschnitte filtern",
   filter: "Filter",
   closeNavigator: "Navigation schließen",

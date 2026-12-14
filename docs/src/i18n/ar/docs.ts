@@ -13,6 +13,7 @@ export const LABELS = {
   quickStartLink: "البدء السريع",
   nucloMark: "شعار Nuclo",
   facts: { release: "الإصدار الحالي", builders: "دوال بناء الوسوم", gzipped: "حجم النواة (gzip)", model: "نموذج التحديث", modelValue: "صريح" },
+  noResults: "لا توجد أقسام مطابقة",
   filterSections: "ابحث في الأقسام",
   filter: "بحث",
   closeNavigator: "إغلاق قائمة الأقسام",

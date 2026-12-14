@@ -13,6 +13,7 @@ export const LABELS = {
   quickStartLink: "빠른 시작",
   nucloMark: "Nuclo 로고",
   facts: { release: "현재 버전", builders: "태그 빌더", gzipped: "gzip 기준 코어", model: "런타임 모델", modelValue: "명시적" },
+  noResults: "일치하는 섹션이 없습니다",
   filterSections: "섹션 필터링",
   filter: "필터",
   closeNavigator: "탐색기 닫기",

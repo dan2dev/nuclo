@@ -13,6 +13,7 @@ export const LABELS = {
   quickStartLink: "クイックスタート",
   nucloMark: "Nuclo のマーク",
   facts: { release: "現在のリリース", builders: "タグビルダー", gzipped: "コアの gzip 圧縮後サイズ", model: "ランタイムモデル", modelValue: "明示的" },
+  noResults: "該当するセクションがありません",
   filterSections: "セクションを絞り込む",
   filter: "絞り込み",
   closeNavigator: "ナビゲーターを閉じる",

@@ -1,8 +1,10 @@
 import type { DataLoader, PageProps, RouteContext } from "nuclo-router";
-import { applyLocale, loadLocale, type Locale } from "../i18n/index.ts";
+import { applyLocale, loadLocale, t, type Locale } from "../i18n/index.ts";
 import { css, cx, s } from "../styles.ts";
 import { docsIndex, docsText, type DocSection } from "./docs/content.ts";
-import { ds, sectionDelay } from "./docs/styles.ts";
+import { CREATE_COMMANDS, TerminalCommand } from "./docs/blocks.ts";
+import { copyText } from "../components/clipboard.ts";
+import { ds } from "./docs/styles.ts";
 import { NUCLO_VERSION, NUCLO_GZIP_KB } from "../generated/nuclo-stats.ts";
 import { docsSection } from "../docs-state.ts";
 import { NucloLogo } from "../components/NucloBrand.ts";
@@ -13,7 +15,7 @@ import { showPageBeneath } from "./examples/frame.ts";
 // The route's hash, not window.location's: the page builds before the address bar changes.
 function getInitialSectionId(hash: string, known: Map<string, DocSection>): string {
   if (typeof window === "undefined") return "overview";
-  const id = hash.replace(/^#/, "");
+  const id = hash.replace(/^#/, "").split("--")[0];
   return known.has(id) ? id : "overview";
 }
 
@@ -29,27 +31,46 @@ function ExampleLinks(sectionId: string) {
   const L = docsText().LABELS;
   const related = allExamples().filter((ex) => ex.docs === sectionId);
   if (!related.length) return null;
-  return div(
+  const grouped = related.length > 2;
+  const links = div(
     ds.exampleLinks,
+    { id: `examples-${sectionId}` },
     ...related.map((ex) =>
       // The href is the canonical URL (crawlers, new tabs); a plain click opens it over the docs.
-      a(ds.exampleLink, { href: exampleHref(ex.id), title: L.openExample(ex.title), onClick: onOpenExample(ex.id, "docs") }, PlayIcon(), L.example(ex.title)),
+      a(ds.exampleLink, { href: exampleHref(ex.id), title: L.openExample(ex.title), onClick: onOpenExample(ex.id, "docs") }, PlayIcon(), grouped ? ex.title : L.example(ex.title)),
     ),
+  );
+  if (!grouped) return links;
+  let expanded = false;
+  return div(
+    ds.examples,
+    button(
+      ds.examplesToggle,
+      { type: "button", "aria-expanded": () => String(expanded), "aria-controls": `examples-${sectionId}` },
+      PlayIcon(), `${t.nav.examples} (${related.length})`, icon(14, CHEVRON),
+      { onClick: () => { expanded = !expanded; update(); } },
+    ),
+    links,
   );
 }
 
-function sectionNumber(index: number): string {
-  return String(index + 1).padStart(2, "0");
-}
+// Each group is keyed by its first section, independent of the language.
+const groupIcons: Record<string, string> = {
+  overview: "M12 6C9 4 6 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  "tag-builders": "M3 4h18v16H3z M3 9h18 M9 9v11",
+  "explicit-updates": "M20 10a8 8 0 0 0-14-3L3 10m0-5v5h5m-4 4a8 8 0 0 0 14 3l3-3m0 5v-5h-5",
+  "api-render": "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5",
+  "api-styling": "M9 13 18 3q3-2 3 2L11 16M9 13c-6-1-3 6-7 7 6 2 12-1 9-5z",
+  "router-overview": "M8 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9a3 3 0 1 1 6 0 3 3 0 1 1-6 0",
+  computed: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  "api-index": "m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+};
 
 // The header breadcrumb reads the active section from docsSection.
 function publishSection(sec: DocSection | undefined) {
   docsSection.group = sec?.groupTitle ?? "";
   docsSection.title = sec?.title ?? "";
 }
-
-// One observer for the sidebar's active state: a rebuild (a locale switch) replaces it.
-let sectionObserver: IntersectionObserver | undefined;
 
 // The hero's mark, built once: a locale switch rebuilds the page over the same svg (see NucloBrand.ts).
 const heroMark = NucloLogo({ animate: "visible", class: ds.heroMark, label: () => docsText().LABELS.nucloMark });
@@ -88,13 +109,31 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
   const toggled: Record<string, boolean> = {}; // groups the user opened/closed; the rest follow the active section
 
   function setActive(id: string) {
+    if (activeId === id) return;
     activeId = id;
     publishSection(SECTION_MAP.get(id));
     update();
+    requestAnimationFrame(revealCurrentLinks);
+  }
+
+  // Scroll only the navigation lists. scrollIntoView here would move the article too.
+  function revealCurrentLinks() {
+    for (const list of document.querySelectorAll<HTMLElement>("[data-docs-list]")) {
+      const current = list.querySelector<HTMLElement>('[aria-current="location"]');
+      if (!current?.offsetHeight) continue;
+      const bounds = list.getBoundingClientRect();
+      const item = current.getBoundingClientRect();
+      if (item.top < bounds.top || item.bottom > bounds.bottom) {
+        list.scrollTop += item.top - bounds.top - list.clientHeight / 3;
+      }
+    }
   }
 
   const query = () => filter.trim().toLowerCase();
-  const matches = (id: string) => !!SECTION_MAP.get(id)?.title.toLowerCase().includes(query());
+  const matches = (id: string) => {
+    const sec = SECTION_MAP.get(id)!;
+    return !query() || sec.title.toLowerCase().includes(query()) || sec.groupTitle.toLowerCase().includes(query());
+  };
   const isOpen = (group: (typeof DOC_GROUPS)[number]) =>
     !!query() || (toggled[group.title] ?? SECTION_MAP.get(activeId)?.groupTitle === group.title);
 
@@ -102,7 +141,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     if (e.key === "Escape") return setSheet(false);
     if (e.key !== "Tab") return;
     // aria-modal: Tab wraps between the sheet's first and last visible controls.
-    const items = [...document.querySelectorAll<HTMLElement>('[role="dialog"] :is(a, button, input)')].filter(el => el.offsetParent);
+    const items = [...document.querySelectorAll<HTMLElement>('[role="dialog"] :is(a, button, input)')].filter(el => el.offsetParent && !el.matches(':disabled'));
     const edge = e.shiftKey ? items[0] : items[items.length - 1];
     if (document.activeElement === edge) {
       e.preventDefault();
@@ -216,29 +255,52 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     sheetOpen = open;
     if (open) sheetMounted = true;
     document.documentElement.style.overflow = open ? "hidden" : "";
-    if (open) document.addEventListener("keydown", onSheetKey);
-    else document.removeEventListener("keydown", onSheetKey);
+    if (open) {
+      document.addEventListener("keydown", onSheetKey);
+      requestAnimationFrame(revealCurrentLinks);
+    } else document.removeEventListener("keydown", onSheetKey);
     update();
     if (!open) animateOut();
     document.getElementById(open ? "docs-sheet-close" : "docs-section-bar")?.focus({ preventScroll: true });
   }
 
-  function scrollToSection(id: string) {
-    if (typeof document === "undefined") return;
-    document.getElementById(id)?.scrollIntoView({ block: "start" });
+  // As deferred sections above a long jump get their actual height, keep the
+  // heading aligned until layout settles or the reader starts scrolling.
+  let stopJump: (() => void) | undefined;
+  function jumpTo(id: string) {
+    const target = document.getElementById(id);
+    const article = target?.closest("article");
+    if (!target || !article) return;
+    stopJump?.();
+    const ac = new AbortController();
+    const align = () => target.scrollIntoView({ block: "start" });
+    const resize = new ResizeObserver(align);
+    const stop = () => {
+      resize.disconnect();
+      clearTimeout(timer);
+      ac.abort();
+      stopJump = undefined;
+    };
+    const timer = setTimeout(stop, 500);
+    stopJump = stop;
+    for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+      window.addEventListener(event, stop, { signal: ac.signal, passive: true });
+    }
+    resize.observe(article);
+    align();
   }
 
-  // A nav click keeps its item highlighted until the user scrolls again; otherwise
-  // the observer can pick a neighbour (short sections, or the end of the page).
-  let pinned = false;
-  let release: AbortController | undefined;
-  function jumpTo(id: string) {
-    pinned = true;
-    release?.abort();
-    const ac = (release = new AbortController());
-    scrollToSection(id);
-    // Skip the jump's own scroll event, then unpin on the next one.
-    setTimeout(() => window.addEventListener("scroll", () => { pinned = false; }, { once: true, passive: true, signal: ac.signal }), 100);
+  function follow(e: MouseEvent, id: string) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (filter) {
+      filter = "";
+      update();
+    }
+    if (sheetOpen) setSheet(false);
+    window.history.replaceState(window.history.state, "", `#${id}`);
+    setActive(id.split("--")[0]);
+    jumpTo(id);
   }
 
   function SectionLink(id: string) {
@@ -253,15 +315,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
         "aria-current": () => activeId === id ? "location" : "false",
       },
       sec.title,
-      {
-        onClick: (e) => {
-          e.preventDefault();
-          if (sheetOpen) setSheet(false);
-          window.history.replaceState(null, "", `#${id}`);
-          setActive(id);
-          jumpTo(id);
-        },
-      },
+      { onClick: (e) => follow(e, id) },
     );
   }
 
@@ -269,12 +323,30 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     return label(
       wrapStyle,
       span(ds.srOnly, L.filterSections),
-      input(
-        ds.filter,
-        { type: "search", placeholder: L.filter, autocomplete: "off", value: () => filter },
-        { onInput: (e) => { filter = (e.target as HTMLInputElement).value; update(); } },
+      span(
+        ds.filterBox,
+        icon(17, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6"),
+        input(
+          ds.filter,
+          { type: "search", placeholder: L.filterSections, autocomplete: "off", value: () => filter },
+          { onInput: (e) => { filter = (e.target as HTMLInputElement).value; update(); } },
+        ),
+        span(ds.shortcut, { "aria-hidden": "true" }, "/"),
       ),
     );
+  }
+
+  function onFilterShortcut(e: KeyboardEvent) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]") || document.querySelector('[role="dialog"]')) return;
+    const input = document.querySelector<HTMLInputElement>("#docs-sidebar input");
+    if (!input?.offsetWidth) return;
+    e.preventDefault();
+    input.select();
+  }
+
+  function NoResults() {
+    return div(ds.empty, { role: "status" }, () => query() && !SECTIONS.some(sec => matches(sec.id)) ? L.noResults : "");
   }
 
   // Collapsible groups; while filtering, every group is open and empty ones hide.
@@ -284,7 +356,8 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
         { class: () => group.sections.some(matches) ? "" : ds.hidden.className },
         button(
           ds.navGroupButton,
-          { type: "button", "aria-expanded": () => String(isOpen(group)) },
+          { type: "button", "aria-expanded": () => String(isOpen(group)), disabled: () => !!query() },
+          icon(17, groupIcons[group.sections[0]]),
           span(group.title),
           icon(14, CHEVRON),
           {
@@ -308,48 +381,28 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     return header(
       ds.hero,
       div(
-        ds.heroShell,
+        ds.heroCopy,
+        h1(L.title, span({ "aria-hidden": "true" }, ".")),
+        p(L.lead),
         div(
-          ds.heroCopy,
-          div(ds.eyebrow, L.documentation),
-          h1(L.title),
-          p(ds.lead, L.lead),
-        ),
-        div(
-          ds.heroMarkWrap,
-          heroMark,
+          ds.quickstart,
+          a(ds.quickstartLink, { href: "#quick-start", onClick: e => follow(e, "quick-start") },
+            L.quickStartLink, icon(16, "M4 12h16m-6-6 6 6-6 6")),
+          TerminalCommand(CREATE_COMMANDS.npm),
         ),
       ),
       div(
-        ds.quickstart,
-        div(
-          ds.quickstartCopy,
-          span(ds.quickstartLabel, L.quickStart),
-          code(ds.quickstartCode, "npm create nuclo@latest"),
+        ds.heroMarkWrap,
+        svgSvg(
+          { viewBox: "0 0 200 200", fill: "none", stroke: "currentColor", "aria-hidden": "true" },
+          circleSvg({ cx: 100, cy: 100, r: 74 }),
+          circleSvg({ cx: 100, cy: 100, r: 91, "stroke-dasharray": "1 5", "stroke-width": 2 }),
+          pathSvg({ d: "M2 100h196M100 2v196M15 51l170 98M15 149l170-98", "stroke-dasharray": "3 5" }),
+          ...[0, 120, 240].map(angle =>
+            circleSvg({ cx: 174, cy: 100, r: 3, transform: `rotate(${angle} 100 100)`, fill: "var(--c-primary)", stroke: "none" })
+          ),
         ),
-        a(
-          ds.quickstartLink,
-          { href: "#quick-start" },
-          L.quickStartLink,
-          {
-            onClick: (e) => {
-              e.preventDefault();
-              window.history.replaceState(null, "", "#quick-start");
-              setActive("quick-start");
-              jumpTo("quick-start");
-            },
-          },
-        ),
-      ),
-      div(
-        ds.metaGrid,
-        ...DOC_FACTS.map(({ label, value }) =>
-          div(
-            ds.metaCard,
-            div(ds.metaValue, value),
-            div(ds.metaLabel, label),
-          )
-        ),
+        heroMark,
       ),
     );
   }
@@ -408,7 +461,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
           ),
         ),
         Filter(ds.sheetFilterWrap),
-        nav(ds.sheetList, { "aria-label": L.docsSections }, ...NavGroups()),
+        nav(ds.sheetList, { "aria-label": L.docsSections, "data-docs-list": "" }, ...NavGroups(), NoResults()),
       ),
     );
   }
@@ -416,9 +469,16 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
   function Sidebar() {
     return nav(
       ds.sidebar,
-      { "aria-label": L.docsNavigation },
+      { id: "docs-sidebar", "aria-label": L.docsNavigation },
       Filter(ds.filterWrap),
-      div(ds.navGroups, ...NavGroups()),
+      div(ds.navGroups, { "data-docs-list": "" }, ...NavGroups(), NoResults()),
+    );
+  }
+
+  function Facts() {
+    return div(
+      ds.facts,
+      ...DOC_FACTS.map(({ label, value }) => div(span(label), strong({ dir: "auto" }, value))),
     );
   }
 
@@ -426,43 +486,57 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     return aside(
       ds.rail,
       { "aria-label": L.onThisPage },
-      ...SECTIONS.filter(sec => sec.headings.length).map(sec =>
-        div(
-          { class: () => cx(ds.toc, activeId === sec.id ? null : ds.hidden).className },
-          div(ds.tocTitle, L.onThisPage),
-          ...sec.headings.map(h =>
-            a(ds.tocLink, { href: `#${h.id}` }, h.text, {
-              onClick: (e) => {
-                e.preventDefault();
-                jumpTo(h.id);
-              },
-            })
+      div(ds.tocTitle, icon(16, "M4 5h16M4 12h12M4 19h8"), L.onThisPage),
+      div(
+        ds.outlineList,
+        { "data-docs-list": "" },
+        ...DOC_GROUPS.map(group =>
+          div(
+            { class: () => group.sections.includes(activeId) ? "" : ds.hidden.className },
+            ...group.sections.map(id => {
+              const sec = SECTION_MAP.get(id)!;
+              return div(
+                ds.toc,
+                a(ds.tocLink, { href: `#${id}`, "aria-current": () => activeId === id ? "location" : "false", onClick: e => follow(e, id) }, sec.title),
+                ...sec.headings.map(h => a(
+                  ds.tocHeading, { href: `#${h.id}`, onClick: e => follow(e, h.id) }, h.text,
+                )),
+              );
+            }),
           ),
-        )
+        ),
+        Facts(),
       ),
     );
+  }
+
+  // Delegate copy actions for all static examples, including those below the fold.
+  async function copySnippet(e: MouseEvent) {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".code-block-copy");
+    if (!btn) return;
+    const frame = btn.closest(".code-block-frame");
+    const source = frame?.querySelector("pre")?.textContent;
+    if (!source) return;
+    const terminal = frame?.querySelector(".code-block-filename")?.textContent === "terminal";
+    if (!await copyText(terminal ? source.replace(/^\$ /gm, "") : source)) return;
+    btn.textContent = t.common.copied;
+    setTimeout(() => { btn.textContent = t.common.copy; }, 1800);
   }
 
   function Content() {
     return article(
       ds.content,
-      { "data-docs-content": "" },
+      { "data-docs-content": "", onClick: copySnippet },
       // On mount, not at build: under a directly loaded example the content arrives after hydration.
       on("mount", observeSections),
-      DocsIntro(),
       SectionBar(),
-      ...SECTIONS.map((sec, index) =>
+      DocsIntro(),
+      ...SECTIONS.map(sec =>
         section(
           ds.section,
-          sectionDelay(index),
           { id: sec.id },
           div(
             ds.sectionHead,
-            div(
-              ds.sectionMeta,
-              span(ds.sectionNumber, sectionNumber(index)),
-              span(sec.groupTitle),
-            ),
             div(
               ds.sectionTitleRow,
               h2(sec.title),
@@ -491,6 +565,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
             div(ds.apiSig, { innerHTML: sec.apiSig }),
           ] : []),
           div({ innerHTML: sec.content }),
+          ...(sec.id === "overview" ? [div(ds.inlineFacts, Facts())] : []),
           ...(sec.render ? [sec.render()] : []),
           ...(sec.afterContent ? [div({ innerHTML: sec.afterContent })] : []),
         )
@@ -502,7 +577,12 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     s.container, ds.layout,
     // Leaving the page with the sheet open (e.g. browser back) must not leave the body locked.
     {
+      onMount: () => {
+        document.addEventListener("keydown", onFilterShortcut);
+        return () => document.removeEventListener("keydown", onFilterShortcut);
+      },
       onDestroy: () => {
+        stopJump?.();
         if (!sheetOpen) return;
         document.documentElement.style.overflow = "";
         document.removeEventListener("keydown", onSheetKey);
@@ -515,25 +595,40 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     outlet(), // /docs/example-<id> on a direct load; it renders into the app's modal region
   );
 
-  // IntersectionObserver for sidebar active state - only on client
-  function observeSections() {
-    requestAnimationFrame(() => {
-      const sections = document.querySelectorAll("[data-docs-content] section[id]");
-      if (!sections.length) return;
-
-      sectionObserver?.disconnect();
-      const observer = (sectionObserver = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting && !pinned) setActive(entry.target.id);
-          }
-        },
-        { rootMargin: "-20% 0px -70% 0px" }
-      ));
-
-      sections.forEach(section => observer.observe(section));
-      if (window.location.hash && activeId !== "overview") jumpTo(activeId);
+  // Measure the reading position in viewport pixels. A percentage rootMargin
+  // would be relative to the width and miss sections on wide, short windows.
+  function observeSections(article: HTMLElement) {
+    let observer: IntersectionObserver | undefined;
+    function observe() {
+      observer?.disconnect();
+      const y = Math.max(130, Math.round(window.innerHeight * 0.22));
+      observer = new IntersectionObserver(entries => {
+        if (stopJump) return;
+        for (const entry of entries) {
+          if (entry.isIntersecting) setActive(entry.target.id);
+        }
+      }, { rootMargin: `-${y}px 0px -${Math.max(0, window.innerHeight - y - 50)}px 0px` });
+      for (const section of article.querySelectorAll("section[id]")) observer.observe(section);
+      revealCurrentLinks();
+    }
+    const frame = requestAnimationFrame(() => {
+      observe();
+      onHashChange();
     });
+    function onHashChange() {
+      const target = window.location.hash.slice(1);
+      if (!SECTION_MAP.has(target.split("--")[0]) || !article.contains(document.getElementById(target))) return;
+      setActive(target.split("--")[0]);
+      jumpTo(target);
+    }
+    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("resize", observe);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("resize", observe);
+    };
   }
 
   return page;
