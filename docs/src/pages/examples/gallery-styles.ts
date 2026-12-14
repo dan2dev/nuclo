@@ -6,25 +6,15 @@ const mono = "ui-monospace, monospace";
 
 export const gallery = {
   hero: css("gallery-hero", {
-    display: "flex", flexDirection: "column", justifyContent: "center", position: "relative", isolation: "isolate",
-    padding: "24px 0 28px", medium: { minHeight: "188px", padding: "34px 0" },
-    large: { minHeight: "213px" },
+    padding: "20px 0", medium: { padding: "32px 0 28px" },
   }),
-  titleRow: css("gallery-title-row", { display: "flex", alignItems: "center", gap: "16px" }),
   title: css("gallery-title", {
     fontSize: "clamp(2.8rem, 5vw, 4.25rem)", lineHeight: "1.06", fontWeight: "700",
     letterSpacing: "-0.055em", "& span": { color: c.primary },
   }),
   subtitle: css("gallery-subtitle", {
-    maxWidth: "32em", fontSize: "1rem", color: c.textDim, lineHeight: "1.55", marginTop: "14px",
-    raw: { "text-wrap": "balance" }, medium: { fontSize: "1.125rem", maxWidth: "48%" },
-  }),
-  wave: css("gallery-wave", {
-    position: "absolute", width: "52%", top: "0", bottom: "0", zIndex: -1, color: c.primary,
-    raw: { "inset-inline-end": "0", "mask-image": "linear-gradient(to right, transparent, black 22%, black 80%, transparent)" },
-    "& svg": { width: "100%", height: "100%" },
-    "@media (max-width: 600px)": { position: "static", flex: "1", minWidth: "0", height: "60px" },
-    "@media (max-width: 350px)": { display: "none" },
+    maxWidth: "32em", fontSize: "1rem", color: c.textDim, lineHeight: "1.55", marginTop: "10px",
+    raw: { "text-wrap": "balance" }, medium: { fontSize: "1.125rem" },
   }),
 
   catalog: css("gallery-catalog", { paddingBottom: "80px", raw: { "scroll-margin-top": "var(--header-h)" } }),

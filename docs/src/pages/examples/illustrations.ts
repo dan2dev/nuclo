@@ -1,19 +1,5 @@
 import { colors as c } from "../../styles.ts";
 
-// A single path keeps the decorative contour lines out of the DOM tree.
-const ribbon = Array.from({ length: 42 }, (_, i) => {
-  const t = i / 41;
-  const blend = (a: number, b: number) => Math.round(a + (b - a) * t);
-  return `M0 ${blend(155, 55)} C${blend(98, 200)} ${blend(210, 25)} ${blend(134, 196)} ${blend(-60, 268)} ${blend(310, 410)} ${blend(85, 150)} S${blend(482, 546)} ${blend(205, -70)} 710 ${blend(48, 130)}`;
-}).join("");
-
-export function Wave() {
-  return svgSvg(
-    { viewBox: "0 0 710 210", preserveAspectRatio: "none", fill: "none", stroke: "currentColor" },
-    pathSvg({ d: ribbon, "stroke-width": 1.1, opacity: 0.88 }),
-  );
-}
-
 // Small static diagrams. Running demos only mount when the reader opens one.
 const accent = c.primary;
 const edge = c.borderLight;

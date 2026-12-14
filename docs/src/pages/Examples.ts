@@ -7,7 +7,7 @@ import { applyLocale, loadLocale, type Locale } from "../i18n/index.ts";
 import { s } from "../styles.ts";
 import { withCode } from "../components/inline-code.ts";
 import { gallery as g } from "./examples/gallery-styles.ts";
-import { Thumbnail, Wave } from "./examples/illustrations.ts";
+import { Thumbnail } from "./examples/illustrations.ts";
 import { exampleGroups, examplesText, type Example, type ExampleGroup } from "./examples/registry.ts";
 import { exampleHref, onOpenExample } from "./examples/open.ts";
 import { isExampleOpen, showPageBeneath } from "./examples/frame.ts";
@@ -147,10 +147,7 @@ export function ExamplesPage(_ctx: RouteContext, { outlet, data }: PageProps<Loc
     s.container, { id: "examples-page" },
     when(showPageBeneath,
       div(g.hero,
-        div(g.titleRow,
-          h1(g.title, L.examples, span({ "aria-hidden": "true" }, ".")),
-          div(g.wave, { "aria-hidden": "true" }, Wave()),
-        ),
+        h1(g.title, L.examples, span({ "aria-hidden": "true" }, ".")),
         p(g.subtitle, L.sub),
       ),
       Catalog(),
