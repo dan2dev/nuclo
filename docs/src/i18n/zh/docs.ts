@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "关闭导航",
   docsSections: "文档章节",
   docsNavigation: "文档导航",
-  onThisPage: "本页内容",
   publicApi: "公开 API",
   linkTo: (title: string) => `链接到 ${title}`,
   openExample: (title: string) => `打开示例 ${title}`,

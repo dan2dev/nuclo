@@ -37,7 +37,10 @@ function ExampleLinks(sectionId: string) {
     { id: `examples-${sectionId}` },
     ...related.map((ex) =>
       // The href is the canonical URL (crawlers, new tabs); a plain click opens it over the docs.
-      a(ds.exampleLink, { href: exampleHref(ex.id), title: L.openExample(ex.title), onClick: onOpenExample(ex.id, "docs") }, PlayIcon(), grouped ? ex.title : L.example(ex.title)),
+      a(ds.exampleLink, {
+        href: exampleHref(ex.id), title: L.openExample(ex.title), "aria-label": L.example(ex.title),
+        onClick: onOpenExample(ex.id, "docs"),
+      }, PlayIcon(), ex.title),
     ),
   );
   if (!grouped) return links;
@@ -102,6 +105,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
   publishSection(SECTION_MAP.get(activeId));
   // Docs navigation state, shared by the sidebar and the mobile sheet.
   let filter = "";
+  let results: Set<string> | undefined;
   let sheetOpen = false;
   let sheetMounted = false; // stays true while the exit animation plays
   let sheetEl: HTMLElement | undefined;
@@ -129,13 +133,28 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     }
   }
 
-  const query = () => filter.trim().toLowerCase();
-  const matches = (id: string) => {
-    const sec = SECTION_MAP.get(id)!;
-    return !query() || sec.title.toLowerCase().includes(query()) || sec.groupTitle.toLowerCase().includes(query());
-  };
+  // Match headings as well as sections. Keep the parent of each match for context.
+  function setFilter(value: string) {
+    filter = value;
+    const query = value.trim().toLowerCase();
+    results = undefined;
+    if (!query) return;
+    results = new Set();
+    const includesQuery = (text: string) => text.toLowerCase().includes(query);
+    for (const sec of SECTIONS) {
+      if (includesQuery(sec.title) || includesQuery(sec.groupTitle)) results.add(sec.id);
+      for (const heading of sec.headings) {
+        if (includesQuery(heading.text)) {
+          results.add(sec.id);
+          results.add(heading.id);
+        }
+      }
+    }
+  }
+
+  const matches = (id: string) => !results || results.has(id);
   const isOpen = (group: (typeof DOC_GROUPS)[number]) =>
-    !!query() || (toggled[group.title] ?? SECTION_MAP.get(activeId)?.groupTitle === group.title);
+    !!results || (toggled[group.title] ?? group.sections.includes(activeId));
 
   function onSheetKey(e: KeyboardEvent) {
     if (e.key === "Escape") return setSheet(false);
@@ -293,30 +312,45 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
   function follow(e: MouseEvent, id: string) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    if (filter) {
-      filter = "";
-      update();
+    const sectionId = id.split("--")[0];
+    const group = SECTION_MAP.get(sectionId)!.groupTitle;
+    if (filter || toggled[group] === false) {
+      setFilter("");
+      delete toggled[group];
+      if (activeId === sectionId) {
+        update();
+        requestAnimationFrame(revealCurrentLinks);
+      }
     }
     if (sheetOpen) setSheet(false);
     window.history.replaceState(window.history.state, "", `#${id}`);
-    setActive(id.split("--")[0]);
+    setActive(sectionId);
     jumpTo(id);
   }
 
-  function SectionLink(id: string) {
-    const sec = SECTION_MAP.get(id);
-    if (!sec) return span();
-
-    return a(
-      ds.navLink,
-      {
-        class: () => cx(ds.navLink, activeId === id ? ds.navLinkActive : null, matches(id) ? null : ds.hidden).className,
-        href: `#${id}`,
-        "aria-current": () => activeId === id ? "location" : "false",
-      },
-      sec.title,
-      { onClick: (e) => follow(e, id) },
-    );
+  function SectionLinks(id: string) {
+    const sec = SECTION_MAP.get(id)!;
+    return [
+      a(
+        {
+          class: () => cx(ds.navLink, activeId === id ? ds.navLinkActive : null, matches(id) ? null : ds.hidden).className,
+          href: `#${id}`,
+          "aria-current": () => activeId === id ? "location" : "false",
+          onClick: e => follow(e, id),
+        },
+        sec.title,
+      ),
+      // Only expand the current section's outline. A filter can reveal a
+      // matching subheading directly without expanding every sibling.
+      ...sec.headings.map(h => a(
+        {
+          class: () => cx(ds.subLink, (results ? results.has(h.id) : activeId === id) ? null : ds.hidden).className,
+          href: `#${h.id}`,
+          onClick: e => follow(e, h.id),
+        },
+        h.text,
+      )),
+    ];
   }
 
   function Filter(wrapStyle: ReturnType<typeof css>) {
@@ -329,7 +363,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
         input(
           ds.filter,
           { type: "search", placeholder: L.filterSections, autocomplete: "off", value: () => filter },
-          { onInput: (e) => { filter = (e.target as HTMLInputElement).value; update(); } },
+          { onInput: (e) => { setFilter((e.target as HTMLInputElement).value); update(); } },
         ),
         span(ds.shortcut, { "aria-hidden": "true" }, "/"),
       ),
@@ -346,7 +380,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
   }
 
   function NoResults() {
-    return div(ds.empty, { role: "status" }, () => query() && !SECTIONS.some(sec => matches(sec.id)) ? L.noResults : "");
+    return div(ds.empty, { role: "status" }, () => results?.size === 0 ? L.noResults : "");
   }
 
   // Collapsible groups; while filtering, every group is open and empty ones hide.
@@ -356,13 +390,13 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
         { class: () => group.sections.some(matches) ? "" : ds.hidden.className },
         button(
           ds.navGroupButton,
-          { type: "button", "aria-expanded": () => String(isOpen(group)), disabled: () => !!query() },
+          { type: "button", "aria-expanded": () => String(isOpen(group)), disabled: () => !!results },
           icon(17, groupIcons[group.sections[0]]),
           span(group.title),
           icon(14, CHEVRON),
           {
             onClick: () => {
-              if (query()) return;
+              if (results) return;
               toggled[group.title] = !isOpen(group);
               update();
             },
@@ -371,7 +405,7 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
         div(
           ds.navLinks,
           { class: () => cx(ds.navLinks, isOpen(group) ? null : ds.hidden).className },
-          ...group.sections.map(id => SectionLink(id)),
+          ...group.sections.flatMap(SectionLinks),
         ),
       )
     );
@@ -482,34 +516,6 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     );
   }
 
-  function Rail() {
-    return aside(
-      ds.rail,
-      { "aria-label": L.onThisPage },
-      div(ds.tocTitle, icon(16, "M4 5h16M4 12h12M4 19h8"), L.onThisPage),
-      div(
-        ds.outlineList,
-        { "data-docs-list": "" },
-        ...DOC_GROUPS.map(group =>
-          div(
-            { class: () => group.sections.includes(activeId) ? "" : ds.hidden.className },
-            ...group.sections.map(id => {
-              const sec = SECTION_MAP.get(id)!;
-              return div(
-                ds.toc,
-                a(ds.tocLink, { href: `#${id}`, "aria-current": () => activeId === id ? "location" : "false", onClick: e => follow(e, id) }, sec.title),
-                ...sec.headings.map(h => a(
-                  ds.tocHeading, { href: `#${h.id}`, onClick: e => follow(e, h.id) }, h.text,
-                )),
-              );
-            }),
-          ),
-        ),
-        Facts(),
-      ),
-    );
-  }
-
   // Delegate copy actions for all static examples, including those below the fold.
   async function copySnippet(e: MouseEvent) {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".code-block-copy");
@@ -554,18 +560,19 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
             ),
             ExampleLinks(sec.id),
           ),
-          ...(sec.apiTag ? [
+          ...(sec.apiSig ? [
             div(
-              ds.apiHeadingRow,
-              span(ds.apiTag, sec.apiTag),
-              span(L.publicApi),
+              { class: "code-block-frame" },
+              div(
+                { class: "code-block-header" },
+                span(ds.apiLabel, ...(sec.apiTag ? [span(ds.apiTag, sec.apiTag)] : []), L.publicApi),
+                button({ class: "code-block-copy", type: "button", "aria-live": "polite" }, t.common.copy),
+              ),
+              pre(ds.apiSig, { innerHTML: sec.apiSig }),
             ),
           ] : []),
-          ...(sec.apiSig ? [
-            div(ds.apiSig, { innerHTML: sec.apiSig }),
-          ] : []),
           div({ innerHTML: sec.content }),
-          ...(sec.id === "overview" ? [div(ds.inlineFacts, Facts())] : []),
+          ...(sec.id === "overview" ? [Facts()] : []),
           ...(sec.render ? [sec.render()] : []),
           ...(sec.afterContent ? [div({ innerHTML: sec.afterContent })] : []),
         )
@@ -590,7 +597,6 @@ export function DocsPage(ctx: RouteContext, { outlet, data }: PageProps<Locale |
     },
     Sidebar(),
     when(showPageBeneath, Content()),
-    Rail(),
     Sheet(),
     outlet(), // /docs/example-<id> on a direct load; it renders into the app's modal region
   );

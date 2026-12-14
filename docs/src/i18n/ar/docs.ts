@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "إغلاق قائمة الأقسام",
   docsSections: "أقسام التوثيق",
   docsNavigation: "التنقل في التوثيق",
-  onThisPage: "في هذه الصفحة",
   publicApi: "الـ API العام",
   linkTo: (title: string) => `رابط إلى ${title}`,
   openExample: (title: string) => `فتح مثال ${title}`,

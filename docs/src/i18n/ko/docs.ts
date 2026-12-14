@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "탐색기 닫기",
   docsSections: "문서 섹션",
   docsNavigation: "문서 탐색",
-  onThisPage: "이 페이지의 내용",
   publicApi: "공개 API",
   linkTo: (title: string) => `${title} 링크`,
   openExample: (title: string) => `${title} 예제 열기`,

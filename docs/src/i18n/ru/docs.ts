@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "Закрыть навигатор",
   docsSections: "Разделы документации",
   docsNavigation: "Навигация по документации",
-  onThisPage: "На этой странице",
   publicApi: "Публичный API",
   linkTo: (title: string) => `Ссылка на ${title}`,
   openExample: (title: string) => `Открыть пример «${title}»`,

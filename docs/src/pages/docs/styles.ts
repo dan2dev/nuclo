@@ -46,14 +46,13 @@ const contentTypography = {
 
 export const ds = {
   layout: css("docs-layout", {
-    display: "grid", gridTemplateColumns: "236px minmax(0, 1fr) 200px", gap: "clamp(32px, 3.5vw, 52px)",
+    display: "grid", gridTemplateColumns: "clamp(232px, 22vw, 284px) minmax(0, 1fr)", gap: "clamp(32px, 5vw, 72px)",
     alignItems: "start", minHeight: "100vh", paddingTop: "16px",
-    "@media (max-width: 1180px)": { gridTemplateColumns: "220px minmax(0, 1fr)", gap: "36px" },
     "@media (max-width: 900px)": { display: "block", paddingTop: "0", marginTop: "-20px" },
   }),
   sidebar: css("docs-sidebar", {
     display: "flex", flexDirection: "column", gap: "18px", position: "sticky", top: "calc(var(--header-h) + 36px)",
-    height: "calc(100dvh - var(--header-h) - 48px)", raw: { "padding-inline-end": "22px", "border-inline-end": line },
+    height: "calc(100dvh - var(--header-h) - 48px)", raw: { "padding-inline-end": "clamp(16px, 2vw, 28px)", "border-inline-end": line },
     "@media (max-width: 900px)": { display: "none" },
   }),
   filterWrap: css("docs-filter-wrap", { display: "block" }),
@@ -102,8 +101,16 @@ export const ds = {
     [CAN_HOVER]: { hover: { color: colors.primaryInk } },
   }),
 
+  subLink: css("docs-sub-link", {
+    display: "block", padding: "5px 8px", fontSize: "13px", lineHeight: "1.5", color: colors.textDim,
+    raw: { "margin-inline-start": "18px", "padding-inline-start": "14px", "border-inline-start": line },
+    [CAN_HOVER]: { hover: { color: colors.primaryInk, borderColor: colors.primary } },
+    "@media (max-width: 900px)": { paddingTop: "11px", paddingBottom: "11px", fontSize: "14px" },
+  }),
   content: css("docs-content", {
     paddingBottom: "76px", minWidth: "0", overflowWrap: "anywhere", ...contentTypography,
+    // Give code, tables and interactive demos the full column, with shorter lines for prose.
+    "& section > div > :is(p, ol, ul)": { maxWidth: "78ch" },
     "@media (max-width: 900px)": { paddingBottom: "60px", "& h3": { raw: { "scroll-margin-top": "calc(var(--header-h) + 64px)" } } },
     "@media (max-width: 600px)": {
       "& h1": { fontSize: "clamp(1.6rem, 7.6vw, 2.25rem)" }, "& h2": { fontSize: "1.5rem" },
@@ -168,49 +175,45 @@ export const ds = {
     "@media (max-width: 900px)": { raw: { "scroll-margin-top": "calc(var(--header-h) + 48px)" } },
     "@media (max-width: 600px)": { paddingTop: "28px", marginTop: "30px" },
   }),
-  sectionHead: css("docs-section-head", { marginBottom: "14px", hover: { "& .section-anchor": { opacity: "1" } } }),
+  sectionHead: css("docs-section-head", {
+    display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px 20px",
+    marginBottom: "16px", hover: { "& .section-anchor": { opacity: "1" } },
+    "@media (max-width: 600px)": { alignItems: "flex-start", flexDirection: "column" },
+  }),
   sectionTitleRow: css("pages-docs-styles-sectionTitleRow", { display: "flex", alignItems: "center", gap: "10px", "@media (max-width: 600px)": { alignItems: "flex-start" } }),
   sectionAnchor: css("pages-docs-styles-sectionAnchor", { display: "inline-flex", alignItems: "center", justifyContent: "center", width: "28px", height: "28px", borderRadius: "6px", color: colors.textMuted, opacity: "0", transition: "opacity 0.18s ease", fontFamily: mono, fontSize: "0.86rem", focusVisible: { opacity: "1" }, hover: { color: colors.primaryInk, backgroundColor: colors.bgSecondary }, "@media (max-width: 600px)": { opacity: "1", width: "26px", height: "26px", flexShrink: 0 } }),
 
   // Long lists of examples stay available without pushing the API signature below the fold.
-  examples: css("docs-examples", { '& button[aria-expanded="false"] + div': { display: "none" } }),
+  examples: css("docs-examples", {
+    '& button[aria-expanded="false"] + div': { display: "none" },
+    display: "contents",
+    "& > div": { width: "100%" },
+  }),
   examplesToggle: css("docs-examples-toggle", {
-    display: "inline-flex", alignItems: "center", gap: "8px", minHeight: "36px", marginTop: "8px",
+    display: "inline-flex", alignItems: "center", gap: "8px", minHeight: "36px",
     color: colors.primaryInk, fontSize: "0.875rem", fontWeight: "600",
     '&[aria-expanded="true"] svg:last-child': { transform: "rotate(180deg)" },
     "@media (max-width: 600px)": { minHeight: "44px" },
   }),
-  exampleLinks: css("pages-docs-styles-exampleLinks", { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "12px" }),
+  exampleLinks: css("pages-docs-styles-exampleLinks", { display: "flex", flexWrap: "wrap", gap: "8px" }),
   exampleLink: css("pages-docs-styles-exampleLink", { display: "inline-flex", alignItems: "center", gap: "7px", minHeight: "32px", padding: "4px 13px 4px 11px", borderRadius: "999px", border: `1px solid ${colors.borderLight}`, fontSize: "0.8125rem", fontWeight: "500", color: colors.textDim, transition: "color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease", hover: { color: colors.primaryInk, borderColor: colors.borderPrimary, backgroundColor: colors.bgSecondary }, "& svg": { color: colors.primaryInk }, "@media (max-width: 600px)": { minHeight: "40px" } }),
 
-  apiHeadingRow: css("pages-docs-styles-apiHeadingRow", { display: "flex", alignItems: "baseline", gap: "8px", margin: "12px 0 10px", fontSize: "0.8125rem", color: colors.textMuted }),
-  apiTag: css("pages-docs-styles-apiTag", { fontFamily: mono }),
-  apiSig: css("pages-docs-styles-apiSig", { fontFamily: mono, fontSize: "0.8rem", backgroundColor: colors.bgCode, border: `1px solid ${colors.border}`, borderRadius: "10px", padding: "16px 20px", margin: "16px 0 20px", color: colors.text, overflowX: "auto", lineHeight: "1.7", whiteSpace: "pre-wrap", maxWidth: "100%", "& .kw": { color: "var(--c-tok-keyword)", fontStyle: "normal" }, "& .fn": { color: "var(--c-tok-fn)", fontStyle: "normal" }, "& .ty": { color: "var(--c-tok-type)", fontStyle: "normal" }, "& .pt": { color: "var(--c-tok-punct)", fontStyle: "normal" }, "& .pr": { color: "var(--c-tok-prop)", fontStyle: "normal" } }),
+  apiLabel: css("docs-api-label", {
+    display: "flex", alignItems: "center", gap: "9px", fontSize: "0.8125rem", fontWeight: "500", color: colors.textDim,
+  }),
+  apiTag: css("docs-api-tag", { fontFamily: mono, color: colors.primaryInk, fontWeight: "600" }),
+  apiSig: css("docs-api-sig", {
+    margin: "0", padding: "16px 20px", fontFamily: mono, fontSize: "0.875rem", color: colors.text,
+    lineHeight: "1.7", whiteSpace: "pre-wrap", raw: { direction: "ltr", "text-align": "left" },
+    "@media (max-width: 600px)": { padding: "14px", fontSize: "0.8125rem" },
+  }),
 
-  rail: css("docs-rail", {
-    position: "sticky", top: "calc(var(--header-h) + 36px)", maxHeight: "calc(100dvh - var(--header-h) - 56px)",
-    display: "flex", flexDirection: "column", overflowWrap: "anywhere", "@media (max-width: 1180px)": { display: "none" },
-  }),
-  outlineList: css("docs-outline-list", { overflowY: "auto" }),
-  tocTitle: css("docs-outline-title", {
-    display: "flex", alignItems: "center", gap: "9px", fontSize: "14px", fontWeight: "600", color: colors.text, margin: "4px 0 16px",
-  }),
-  toc: css("docs-outline", {
-    raw: { "border-inline-start": line },
-    "& a": { display: "block", fontSize: "13px", lineHeight: "1.5", paddingTop: "6px", paddingBottom: "6px", color: colors.textDim },
-    "& a[aria-current]": { fontWeight: "500", color: colors.text },
-    "& a:hover": { color: colors.primaryInk },
-    '& a[aria-current="location"]': { color: colors.primaryInk, fontWeight: "600", raw: { "border-inline-start-color": colors.primary } },
-  }),
-  tocLink: css("docs-outline-link", { raw: { "margin-inline-start": "-1px", "border-inline-start": "2px solid transparent", "padding-inline-start": "14px" } }),
-  tocHeading: css("docs-outline-heading", { raw: { "padding-inline-start": "28px" } }),
   facts: css("docs-facts", {
     marginTop: "24px", paddingTop: "18px", borderTop: line, fontSize: "0.8125rem", color: colors.textMuted,
     "& > div": { display: "flex", justifyContent: "space-between", gap: "12px", padding: "5px 0" },
     "& strong": { color: colors.textDim, fontWeight: "500" },
-    "@media (min-width: 601px) and (max-width: 1180px)": { display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: "36px" },
+    "@media (min-width: 601px)": { display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: "36px" },
   }),
-  inlineFacts: css("docs-inline-facts", { "@media (min-width: 1181px)": { display: "none" } }),
 
   srOnly: css("pages-docs-styles-srOnly", { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }),
   // Last base rule so it wins over the display set above (none of the toggled elements set display in a media query).

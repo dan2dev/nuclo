@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "Navigator बंद करें",
   docsSections: "Docs के sections",
   docsNavigation: "Docs navigation",
-  onThisPage: "इस पेज पर",
   publicApi: "Public API",
   linkTo: (title: string) => `${title} का link`,
   openExample: (title: string) => `${title} example खोलें`,

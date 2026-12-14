@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "ナビゲーターを閉じる",
   docsSections: "ドキュメントのセクション",
   docsNavigation: "ドキュメントのナビゲーション",
-  onThisPage: "このページの内容",
   publicApi: "公開 API",
   linkTo: (title: string) => `${title} へのリンク`,
   openExample: (title: string) => `${title} のサンプルを開く`,

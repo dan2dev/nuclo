@@ -99,13 +99,18 @@ for (const locale of LOCALE_CODES) {
       expect(html).toContain(escape(t.footer.builtWith));
       if (suffix === "/docs") {
         const frames = html.match(/class="code-block-frame"/g) ?? [];
-        const controls = [...html.matchAll(/<button class="code-block-copy"[^>]*>([^<]*)<\/button>/g)];
+        // Builder-rendered signatures include hydration comments before the copy label.
+        const markup = html.replace(/<!--[\s\S]*?-->/g, "");
+        const controls = [...markup.matchAll(/<button class="code-block-copy"[^>]*>([^<]*)<\/button>/g)];
         expect(frames.length).toBeGreaterThan(0);
         expect(controls).toHaveLength(frames.length);
         expect(controls.every(([, label]) => label === t.common.copy)).toBe(true);
-        for (const [, target] of html.matchAll(/href="#([^"]+--[^"]+)"/g)) {
-          expect(html.includes(`id="${target}"`)).toBe(true);
-        }
+        const sidebar = markup.match(/<nav [^>]*id="docs-sidebar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+        const targets = [...markup.matchAll(/<h3 id="([^"]+--[^"]+)"/g)].map(match => match[1]);
+        const sublinks = (source: string) => [...source.matchAll(/href="#([^"]+--[^"]+)"/g)].map(match => match[1]);
+        expect(targets.length).toBeGreaterThan(0);
+        expect(sublinks(sidebar)).toEqual(targets);
+        expect(sublinks(markup)).toEqual(targets);
       }
       if (suffix.endsWith("counter")) {
         expect(/class="[^"]*codeBlockFilename[^"]*">Counter\.ts</.test(html.replace(/<!--[\s\S]*?-->/g, ""))).toBe(true);

@@ -19,7 +19,6 @@ export const LABELS = {
   closeNavigator: "Fermer la navigation",
   docsSections: "Sections de la documentation",
   docsNavigation: "Navigation de la documentation",
-  onThisPage: "Sur cette page",
   publicApi: "API publique",
   linkTo: (title: string) => `Lien vers ${title}`,
   openExample: (title: string) => `Ouvrir l'exemple ${title}`,

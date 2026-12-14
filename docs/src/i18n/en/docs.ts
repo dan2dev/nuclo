@@ -2159,7 +2159,6 @@ export const LABELS = {
   closeNavigator: "Close navigator",
   docsSections: "Docs sections",
   docsNavigation: "Docs navigation",
-  onThisPage: "On this page",
   publicApi: "Public API",
   linkTo: (title: string) => `Link to ${title}`,
   openExample: (title: string) => `Open the ${title} example`,
