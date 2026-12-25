@@ -28,5 +28,5 @@
       "nuclo/polyfill": ["./polyfill-stub.d.ts"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "tests/**/*.test.ts"]
 }

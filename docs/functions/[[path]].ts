@@ -27,28 +27,25 @@ registerGlobalStyles();
 // Warm up once per isolate: eagerly import all page modules so their
 // module-level css() calls populate the style registry before the first
 // request is served (mirrors the Bun server's startup warm-up).
-let warmUp: Promise<void> | null = null;
-function ensureWarm(): Promise<void> {
-  if (!warmUp) {
-    warmUp = (async () => {
-      for (const load of pageLoaders) {
-        try { await load(); } catch { /* skip broken routes */ }
-      }
-    })();
+// Cache only completed work; in-flight promises are request-scoped on Workers.
+let warmed = false;
+async function ensureWarm(): Promise<void> {
+  if (warmed) return;
+  for (const load of pageLoaders) {
+    try { await load(); } catch { /* skip broken routes */ }
   }
-  return warmUp;
+  warmed = true;
 }
 
 // Cache the manifest (and derived transform) for the lifetime of the
 // isolate - it's static per deployment.
-let transformPromise: Promise<(html: string, url: string) => Promise<string>> | null = null;
-function getTransform(env: Env, origin: string) {
-  if (!transformPromise) {
-    transformPromise = env.ASSETS.fetch(`${origin}/.vite/manifest.json`)
-      .then((res) => res.json() as Promise<ViteManifest>)
-      .then((manifest) => buildProdTransform(manifest));
-  }
-  return transformPromise;
+let cachedTransform: ReturnType<typeof buildProdTransform> | null = null;
+async function getTransform(env: Env, origin: string) {
+  if (cachedTransform) return cachedTransform;
+  const res = await env.ASSETS.fetch(`${origin}/.vite/manifest.json`);
+  const manifest = await res.json() as ViteManifest;
+  cachedTransform = buildProdTransform(manifest);
+  return cachedTransform;
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
